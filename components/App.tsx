@@ -4,7 +4,7 @@ import { usuallyBusy } from "@/lib/busy";
 import { chicago } from "@/lib/chicago";
 import type { TransitMap, Padding } from "@/lib/map/transit-map";
 import { decodeNetwork, type Network } from "@/lib/network";
-import { answer, findRoutes, type Answer, type Route } from "@/lib/plan";
+import { answer, findRoutes, via, type Answer, type Route } from "@/lib/plan";
 import { better, choose, CLOSE, doorAt, placeAt, planKey, spotAt, starts, walkTo, type Spot, type Start } from "@/lib/start";
 import { readAddress } from "@/lib/address";
 import { walks, type Walk } from "@/lib/walk";
@@ -66,9 +66,9 @@ function useArrivals(station: string | null) {
   return state.station === station ? state : { data: null, problem: null };
 }
 
-/** The same for every station you might start from: at most three. */
-function useStarts(list: Start[]) {
-  const key = list.map((s) => s.station).join();
+/** The same for every station a trip might use: where it starts, and where you change. */
+function useStations(ids: string[]) {
+  const key = [...new Set(ids)].join();
   const [state, set] = useState<{ key: string; data: Record<string, StationArrivals>; problem: string | null }>({ key: "", data: {}, problem: null });
   const load = useMemo(() => (key ? () => {
     Promise.allSettled(key.split(",").map((id) => getJson<StationArrivals>(`/api/arrivals?station=${id}`))).then((all) => {
@@ -79,7 +79,9 @@ function useStarts(list: Start[]) {
     });
   } : null), [key]);
   usePoll(load);
-  return state.key === key ? state : { data: {} as Record<string, StationArrivals>, problem: null };
+  if (state.key === key) return { ...state, loaded: true };
+  // The list has just changed. Stations that were on it already needn't go blank while the new ones load.
+  return { data: Object.fromEntries(Object.entries(state.data).filter(([id, d]) => key.split(",").includes(id) && Date.now() - d.at < 60e3)), problem: null, loaded: false };
 }
 
 /** Asks the browser where we are. The answer stays in this page. */
@@ -174,8 +176,8 @@ export default function App() {
   usePoll(find, 60e3);
   const from1 = going?.from ?? null;
   // The plan on screen, for this trip only.
-  const kept = useRef<{ going: Going | null; key: string | null }>({ going: null, key: null }), [, redraw] = useState(0);
-  if (kept.current.going !== going) kept.current = { going, key: null };
+  const kept = useRef<{ going: Going | null; key: string | null; via: string[] }>({ going: null, key: null, via: [] }), [, redraw] = useState(0);
+  if (kept.current.going !== going) kept.current = { going, key: null, via: [] };
   // Either end can be a station or an address. An address, like where you are, has stations around it to choose from.
   const origin = useMemo((): Spot | null => (here ? spot : from1 && net && !net.byId.has(from1) ? placeAt(net, from1) : null), [here, spot, from1, net]);
   const target = useMemo(() => (net && to && !net.byId.has(to) ? placeAt(net, to) : null), [net, to]);
@@ -194,7 +196,6 @@ export default function App() {
   const walked = foot && foot.going === going ? foot : null, waiting = !!(origin || target) && !walked;
   const options = useMemo((): Start[] => (waiting ? [] : !origin ? nearby : nearby.map((s) => ({ ...s, walk: walked!.ways[s.station]?.minutes ?? s.walk }))), [origin, nearby, walked, waiting]);
   const ends = useMemo((): Start[] | null => (!around1 ? null : waiting ? [] : around1.map((s) => ({ ...s, walk: walked!.last[s.station]?.minutes ?? s.walk }))), [around1, walked, waiting]);
-  const arrivals = useStarts(options);
   const quarter = Math.floor(now / 900e3), avoid = useMemo(() => (net ? toAvoid(net, alerts) : null), [net, alerts]);
   const ways = useMemo(() => (!net || !to || !quarter ? [] : options.flatMap((start) => (ends ?? [null]).filter((e) => e?.station !== start.station).map((end) => {
     const [a, b] = [net.byId.get(start.station)!, net.byId.get(end?.station ?? to)!], usual = findRoutes(net, a, b, quarter * 900e3);
@@ -202,12 +203,17 @@ export default function App() {
     const cache = new Map<number, Route[]>(), replan = (at: number) => { const m = Math.floor(at / 60e3); let r = cache.get(m); if (!r) cache.set(m, r = plan(at)); return r; };
     return { start, end, usual, routes: steer ? plan(quarter * 900e3) : usual, replan };
   }))), [net, to, quarter, options, ends, avoid]);
-  const plans = ways.map((w) => { const d = arrivals.data[w.start.station]; return { ...w, result: net && d && now ? answer(net, w.routes, d.arrivals, w.start.walk, now, w.replan) : null }; });
+  // Where you might change trains: the change on screen first, then the most promising ones. Two at most, to go easy on CTA.
+  const hubs = [...kept.current.via, ...ways.flatMap((w) => w.routes.map((r) => ({ r, t: r.total + r.hassle + (w.start.walk ?? 0) * 60 }))).sort((a, b) => a.t - b.t).flatMap(({ r }) => via(net!, r))].filter((id, i, all) => all.indexOf(id) === i).slice(0, 2);
+  const arrivals = useStations([...options.map((s) => s.station), ...hubs]);
+  const due = Object.fromEntries(Object.entries(arrivals.data).map(([id, d]) => [id, d.arrivals]));
+  const plans = ways.map((w) => { const d = arrivals.data[w.start.station]; return { ...w, result: net && d && now ? answer(net, w.routes, d.arrivals, w.start.walk, now, w.replan, due) : null }; });
   // Compare once every station has answered, so the first reply doesn't win by default.
-  const settled = plans.every((p) => p.result) || arrivals.problem !== null || plans.some((p) => p.start.station === kept.current.key?.split(">")[0]);
+  const settled = (arrivals.loaded && plans.every((p) => p.result)) || arrivals.problem !== null || plans.some((p) => p.start.station === kept.current.key?.split(">")[0]);
   const plan = settled ? choose(plans, kept.current.key) : undefined, from = plan?.start.station ?? options[0]?.station ?? null;
   const planned = plan ? planKey(plan) : null, exit = plan?.end ?? null;
-  useEffect(() => { if (planned) kept.current = { going, key: planned }; }, [planned, going]);
+  const hubKey = net && plan?.result?.kind === "go" ? via(net, plan.result.option.route).join() : "";
+  useEffect(() => { if (planned) kept.current = { going, key: planned, via: hubKey ? hubKey.split(",") : [] }; }, [planned, going, hubKey]);
   const other = better(plans, plan);
   latest.current = { snap, view, from, going, spot };
   const onFoot = net && to && origin && walked ? walked.ways[to]?.minutes ?? walkTo(net, origin, to) : null;
@@ -216,7 +222,7 @@ export default function App() {
     : origin && !nearby.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${here ? "you" : placeAt(net!, from1!).name}. Change the trip to start from a station.` }
     : around1 && !around1.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${placeAt(net!, to!).name}.` } : plan?.result ?? null;
   const routes = plan?.routes ?? [], usual = plan?.usual ?? [];
-  const before = plan && routes !== usual && net && now ? answer(net, usual, arrivals.data[plan.start.station]?.arrivals ?? [], plan.start.walk, now) : null;
+  const before = plan && routes !== usual && net && now ? answer(net, usual, arrivals.data[plan.start.station]?.arrivals ?? [], plan.start.walk, now, undefined, due) : null;
   const around = net && avoid && result?.kind === "go" && before?.kind === "go" ? dodged(net, before.option.route, result.option.route, alerts, avoid) : [];
   // With no train to catch, the best route still says which lines to look up.
   const ridden = result?.kind === "go" ? result.option.route : routes[0];
@@ -324,7 +330,7 @@ export default function App() {
             off={plan && exit ? { station: exit.station, walk: exit.walk, door: doorAt(plan) } : null} places={places}
             result={result} problem={arrivals.problem ?? (here && !spot ? "Finding your nearest station…" : waiting && !beside ? "Finding the way there…" : null)}
             alerts={mineAlerts} around={around} checked={notices.data ? "yes" : notices.failed ? "failed" : "waiting"} onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null}
-            other={other && !beside ? other : null} onSwitch={() => { if (other) { kept.current = { going, key: planKey(other.plan) }; redraw((n) => n + 1); } }}
+            other={other && !beside ? other : null} onSwitch={() => { if (other) { kept.current = { going, key: planKey(other.plan), via: other.plan.result?.kind === "go" ? via(net, other.plan.result.option.route) : [] }; redraw((n) => n + 1); } }}
             onFlip={() => { const back = here ? from : from1; if (back) go({ to: back, from: to }); }} onEdit={() => setView({ kind: "plan" })} onEnd={() => go(null)} onRide={ride}
             onSave={(as) => { const p = { ...places, [as]: to }; setPlaces(p); savePlaces(p); }} />
         ) : (

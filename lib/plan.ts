@@ -4,7 +4,7 @@ import { LINES } from "./lines";
 import type { Network, Pattern } from "./network";
 import type { Arrival, LineId } from "./types";
 
-export type Leg = { pattern: Pattern; from: number; to: number; ride: number };
+export type Leg = { pattern: Pattern; from: number; to: number; ride: number; /** Seconds we expect to wait for it, going by how often it runs. */ wait: number };
 export type Route = { legs: Leg[]; /** Seconds from boarding the first train to arriving, waits included. */ total: number;
   /** Seconds this route is marked down for changes and for CTA alerts. Ranks routes; never part of a time we show. */ hassle: number };
 
@@ -49,7 +49,7 @@ export function findRoutes(net: Network, from: number, to: number, now: number, 
     for (let j = i0 + 1, t = 0; j < first.stops.length; j++) {
       t += first.stops[j].leg;
       if (first.stops[j].station === from) break; // riding round and back past your own station
-      reach(frontier, first.stops[j].station, { t: t + against(first), hassle: against(first), legs: [{ pattern: first, from: i0, to: j, ride: t }] });
+      reach(frontier, first.stops[j].station, { t: t + against(first), hassle: against(first), legs: [{ pattern: first, from: i0, to: j, ride: t, wait: 0 }] });
     }
     for (let n = 1; n < MAX_LEGS; n++) {
       const boards = new Map<number, Label>();
@@ -71,7 +71,7 @@ export function findRoutes(net: Network, from: number, to: number, now: number, 
             if (opens(p, j, day, real + shut + ride, 0) > 1200) continue; // the last ones may stop short
             // A change has to earn its place: it costs four minutes of hassle on top of the real time.
             const h = 240 + against(p);
-            reach(next, p.stops[j].station, { t: b.t + pause + ride + h, hassle: b.hassle + h, legs: [...b.legs, { pattern: p, from: i, to: j, ride }] });
+            reach(next, p.stops[j].station, { t: b.t + pause + ride + h, hassle: b.hassle + h, legs: [...b.legs, { pattern: p, from: i, to: j, ride, wait: pause }] });
           }
         }
       }
@@ -94,7 +94,10 @@ export function holds(net: Network, r: Route, at: number) {
   return r.legs.slice(1).every((l) => { t += CHANGE; const shut = opens(l.pattern, l.from, day, t, LAST); t += shut + l.ride; return shut <= 1200 && opens(l.pattern, l.to, day, t, 0) <= 1200; });
 }
 
-export type Option = { arrival: Arrival; route: Route; board: number; reach: number };
+export type Option = { arrival: Arrival; route: Route; board: number; reach: number; /** One for each change: when the next train is due there, or null if we only know how often it runs. */ links: Link[] };
+export type Link = { at: number; scheduled: boolean } | null;
+/** Trains due at the stations where you might change, by station id. */
+export type Due = Record<string, Arrival[]>;
 export type Answer =
   | { kind: "none"; reason: string }
   | {
@@ -113,16 +116,34 @@ function serves(net: Network, a: Arrival, leg: Leg) {
   return end < 0 ? p.line !== "G" : end >= leg.to; // Green splits in two: the wrong branch will not do
 }
 
+/** Follows a route train by train from boarding at `a.at`. Uses the trains really due where CTA lists them, and the usual wait where it doesn't. */
+function follow(net: Network, r: Route, a: Arrival, due: Due): { reach: number; links: Link[] } {
+  const place = (l: Leg, i: number) => l.pattern.stops[i].station, links: Link[] = [];
+  let t = a.at, run = `${a.line}${a.run}`;
+  r.legs.forEach((l, k) => {
+    if (k) {
+      const was = r.legs[k - 1], ready = t + (place(was, was.to) === place(l, l.from) ? CHANGE : WALK_CHANGE) * 1000;
+      const next = (due[net.stations[place(l, l.from)].id] ?? []).filter((x) => x.at >= ready && serves(net, x, l)).sort((x, y) => x.at - y.at)[0];
+      links.push(next ? { at: next.at, scheduled: next.scheduled } : null);
+      t = next ? next.at : ready + l.wait * 1000; run = next ? `${next.line}${next.run}` : "";
+    }
+    // Where CTA also says when this same train gets to the change, believe that over the timetable's ride.
+    const usual = t + l.ride * 1000, seen = (due[net.stations[place(l, l.to)].id] ?? []).find((x) => `${x.line}${x.run}` === run && x.at > t && Math.abs(x.at - usual) < 600e3);
+    t = seen ? seen.at : usual;
+  });
+  return { reach: t, links };
+}
+
 /** Minutes to spare on the platform. In a recording of live trains (24 Dec 2026), about 1 in 100 predictions had the train coming more than two minutes early. */
 export const SPARE = 2;
 
-export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number | null, now: number, /** Plans again for a train leaving at `at`: late at night, the change that works now may not work then. */ replan?: (at: number) => Route[]): Answer {
+export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number | null, now: number, /** Plans again for a train leaving at `at`: late at night, the change that works now may not work then. */ replan?: (at: number) => Route[], due: Due = {}): Answer {
   if (!routes.length) return { kind: "none", reason: "No trains run between these stations at this hour." };
   const options: Option[] = [];
   for (const a of arrivals) {
     let route = routes.find((r) => serves(net, a, r.legs[0])); // routes come best first
     if (route && replan && a.at > now && !holds(net, route, a.at)) route = replan(a.at).find((r) => serves(net, a, r.legs[0]));
-    if (route && a.at > now) options.push({ arrival: a, route, board: a.at, reach: a.at + route.total * 1000 });
+    if (route && a.at > now) options.push({ arrival: a, route, board: a.at, ...follow(net, route, a, due) });
   }
   const walk = (walkMin ?? 0) * 60e3, spare = walkMin === null ? 0 : SPARE * 60e3;
   const catchable = options.filter((o) => o.board - walk >= now - 20e3);
@@ -152,10 +173,13 @@ export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkM
   return { kind: "go", option: pick, leaveIn: Math.max(0, Math.floor((pick.board - walk - spare - now) / 60e3)), later, level, status, every };
 }
 
-/** "Change at Fullerton for the Brown Line" for each change of train. */
-export function changes(net: Network, r: Route) {
-  return r.legs.slice(1).map((l) => ({
+/** "Change at Fullerton for the Brown Line" for each change of train, with its time when we have one. */
+export function changes(net: Network, r: Route, links: Link[] = []) {
+  return r.legs.slice(1).map((l, i) => ({ link: links[i] ?? null,
     station: net.stations[l.pattern.stops[l.from].station].name, line: l.pattern.line,
     text: `Change at ${net.stations[l.pattern.stops[l.from].station].name} for the ${LINES[l.pattern.line].name} Line`,
   }));
 }
+
+/** The stations where you'd board a second or third train. */
+export const via = (net: Network, r: Route) => r.legs.slice(1).map((l) => net.stations[l.pattern.stops[l.from].station].id);

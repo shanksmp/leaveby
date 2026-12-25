@@ -18,8 +18,10 @@ export const readStreets = (rows: Row[]): Street[] => rows.map(([d, n, t, x, ...
 }));
 
 const SHORT: Record<string, string> = { north: "n", south: "s", east: "e", west: "w", street: "st", avenue: "ave", av: "ave", boulevard: "blvd", drive: "dr", road: "rd", place: "pl", court: "ct", parkway: "pkwy", lane: "ln", terrace: "ter", highway: "hwy", plaza: "plz", square: "sq", saint: "st", expressway: "expy" };
+/** "233s wacker" is "233 s wacker". Numbered streets such as 21st and 35th stay whole. */
+const apart = (q: string) => q.replace(/^(\s*\d+)(?!(?:st|nd|rd|th)\b)([nsew])/i, "$1 $2");
 /** Does this look like someone typing an address, and not a station such as "35th"? */
-export const looksLikeAddress = (q: string) => /^\s*\d+\s+\S/.test(q);
+export const looksLikeAddress = (q: string) => /^\s*\d+\s+\S/.test(apart(q));
 
 /** The number's position along the street, or null if the street has no such number. */
 function along(s: Street, n: number): [number, number] | null {
@@ -32,8 +34,8 @@ function along(s: Street, n: number): [number, number] | null {
   return at;
 }
 
-export function findAddresses(streets: Street[], query: string, most = 6): Address[] {
-  const m = /^\s*(\d{1,5})\s+(.*)$/.exec(query.toLowerCase().split(",")[0].replace(/[’‘`]/g, "'").replace(/[#.]/g, " ").replace(/\b(apt|unit|suite|ste|fl|floor)\b.*$/, "").replace(/\bchicago\b(\s+(il|illinois))?(\s+\d{5})?.*$/, (s) => (/^chicago (ave|avenue)/.test(s) ? s : "")));
+export function findAddresses(streets: Street[], query: string, most = 60): Address[] {
+  const m = /^\s*(\d{1,5})\s+(.*)$/.exec(apart(query).toLowerCase().split(",")[0].replace(/[’‘`]/g, "'").replace(/[#.]/g, " ").replace(/\b(apt|unit|suite|ste|fl|floor)\b.*$/, "").replace(/\bchicago\b(\s+(il|illinois))?(\s+\d{5})?.*$/, (s) => (/^chicago (ave|avenue)/.test(s) ? s : "")));
   if (!m) return [];
   const n = +m[1], typed = m[2].split(/[^a-z0-9']+/).filter(Boolean), hits: { score: number; a: Address }[] = [];
   if (!n || !typed.length) return [];
@@ -55,6 +57,8 @@ export function findAddresses(streets: Street[], query: string, most = 6): Addre
   } };
   search(typed);
   if (!hits.length && bare.length < typed.length) search(bare); // "Broadway St" is just Broadway, and Ridge is a Boulevard
+  const stuck = /^([nsew])([a-z0-9]{3,})$/.exec(typed[0]); // "233 swacker"
+  if (!hits.length && stuck) search([stuck[1], stuck[2], ...typed.slice(1)]);
   if (!hits.length) search(typed, true);
   if (!hits.length && bare.length < typed.length) search(bare, true);
   return hits.sort((p, q) => q.score - p.score || Math.hypot(p.a.x, p.a.y) - Math.hypot(q.a.x, q.a.y)).slice(0, most).map((h) => h.a);

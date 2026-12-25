@@ -67,6 +67,7 @@ export default function StationPicker({ net, label, value, onPick, autoFocus, hi
               <span>{a.label}<small>Address, Chicago</small></span>
             </li>
           ))}
+          {homes.length >= 20 && <li className="none" role="presentation">Add the street name to shorten this list.</li>}
           {close && !homes.length && <li className="none" role="presentation">Did you mean:</li>}
           {found.map((s, k) => { const i = homes.length + k; return (
             <li key={s.id} id={`${id}-${i}`} role="option" aria-selected={i === at} onPointerDown={(e) => e.preventDefault()}

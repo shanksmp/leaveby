@@ -45,7 +45,7 @@ export default function CommuteSign({ net, from, to, walk, places, result, probl
           </button>
           {trouble}
           {(!calm || planned || !trouble.length) && <p className={`status ${planned ? "" : go.level}`}>{status}</p>}
-          {changes(net, go.option.route).map((c) => <p key={c.text} className="change">{c.text}.</p>)}
+          {changes(net, go.option.route, go.option.links).map((c) => <p key={c.text} className="change">{c.text}{c.link ? <>, <b>{clock(c.link.at)}</b>{c.link.scheduled && " by the timetable"}</> : null}.</p>)}
           {off && <p className="change">Get off at {name(off.station)}, then walk {off.walk} min.</p>}
           {around.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} lead="Going around: " />)}
           {alerts.elevators.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} />)}

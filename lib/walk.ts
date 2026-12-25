@@ -1,13 +1,17 @@
 // Walking directions, worked out in the browser from small squares of street map, so your position never leaves it.
 import type { Spot } from "./start";
 
-export type Step = { text: string; metres: number };
+export type Step = { text: string; metres: number; /** Degrees to turn, left is positive. Null for setting off. */ turn: number | null };
 export type Walk = { metres: number; minutes: number; /** Metres east and north of the Loop. */ line: [number, number][]; steps: Step[] };
 type Square = { n: string[]; e: number[][] };
 type Index = { tiles: string[]; doors: Record<string, [number, number][]> };
 
 const SIDE = 1000, UNIT = 2, MARGIN = 500; // must match scripts/build-walk.mjs
 const PACE = 80, PLATFORM = 1; // as in start.ts
+
+/** How much longer a stretch feels than it is. Nameless cut-throughs and the Pedway, which closes, must save a real distance to be worth explaining. */
+const feels = (name: string) => (!name || /pedway/i.test(name) ? 1.4 : 1);
+const CORNER = 12; // metres: of two equal ways, the one with fewer turns
 
 type Edge = { to: string; len: number; name: string; pts: [number, number][] };
 export class Streets {
@@ -50,19 +54,19 @@ export class Streets {
     if (!on) return {};
     // Two ways to set off: each end of the stretch we're standing on.
     const { pts, i, p, name, best } = on, starts = [[p, ...pts.slice(i)], [p, ...pts.slice(0, i).reverse()]] as [number, number][][];
-    const cost = new Map<string, number>(), from = new Map<string, { prev: string | null; e: Edge }>(), heap = new Heap();
-    for (const s of starts) { const to = key(s[s.length - 1]), len = length(s); if (len < (cost.get(to) ?? Infinity)) { cost.set(to, len); from.set(to, { prev: null, e: { to, len, name, pts: s } }); heap.push(len, to); } }
+    const cost = new Map<string, number>(), real = new Map<string, number>(), from = new Map<string, { prev: string | null; e: Edge }>(), heap = new Heap();
+    for (const s of starts) { const to = key(s[s.length - 1]), len = length(s), c = len * feels(name); if (c < (cost.get(to) ?? Infinity)) { cost.set(to, c); real.set(to, len); from.set(to, { prev: null, e: { to, len, name, pts: s } }); heap.push(c, to); } }
     const want = new Map<string, string[]>(); for (const [id, doors] of Object.entries(targets)) for (const d of doors) { const k = key([d[0] / UNIT, d[1] / UNIT]); want.set(k, [...(want.get(k) ?? []), id]); }
     const out: Record<string, Walk> = {}, left = new Set(Object.keys(targets)), done = new Set<string>();
     while (left.size) {
       const top = heap.pop(); if (!top) break; const [c, k] = top; if (done.has(k)) continue; done.add(k);
       for (const id of want.get(k) ?? []) if (left.delete(id)) {
         const edges: Edge[] = []; for (let at: string | null = k; at;) { const f: { prev: string | null; e: Edge } = from.get(at)!; edges.unshift(f.e); at = f.prev; }
-        const metres = c + best;
+        const metres = real.get(k)! + best;
         const line = [here, ...edges.flatMap((e, n) => (n ? e.pts.slice(1) : e.pts))], turned = back ? edges.reverse().map((e) => ({ ...e, pts: [...e.pts].reverse() })) : edges;
         out[id] = { metres: Math.round(metres), minutes: Math.ceil(metres / PACE) + PLATFORM, line: back ? line.reverse() : line, steps: steps(turned) };
       }
-      for (const e of this.links.get(k) ?? []) { const t = c + e.len; if (t < (cost.get(e.to) ?? Infinity)) { cost.set(e.to, t); from.set(e.to, { prev: k, e }); heap.push(t, e.to); } }
+      for (const e of this.links.get(k) ?? []) { if (done.has(e.to)) continue; const was = from.get(k)!.e.name, t = c + e.len * feels(e.name) + (was && e.name && was !== e.name ? CORNER : 0); if (t < (cost.get(e.to) ?? Infinity)) { cost.set(e.to, t); real.set(e.to, real.get(k)! + e.len); from.set(e.to, { prev: k, e }); heap.push(t, e.to); } }
     }
     return out;
   }
@@ -77,8 +81,8 @@ class Heap {
 }
 
 const COMPASS = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
-const bearing = (p: [number, number][], end: boolean) => { // over the first or last 25 m, so a kink at the corner doesn't matter
-  const q = end ? [...p].reverse() : p; let far = q[q.length - 1]; for (let i = 1, s = 0; i < q.length; i++) { s += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (s > 25) { far = q[i]; break; } }
+const bearing = (p: [number, number][], end: boolean) => { // over the first or last 40 m, so a kink at the corner doesn't matter
+  const q = end ? [...p].reverse() : p; let far = q[q.length - 1]; for (let i = 1, s = 0; i < q.length; i++) { s += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (s > 40) { far = q[i]; break; } }
   const a = Math.atan2(far[1] - q[0][1], far[0] - q[0][0]); return end ? a + Math.PI : a;
 };
 /** One instruction per street. Nameless scraps shorter than a crossing are folded into the street before them. */
@@ -95,11 +99,11 @@ function steps(edges: Edge[]): Step[] {
   for (let i = 1; i < runs.length - 1;) if (runs[i].len < 25 && runs[i - 1].name === runs[i + 1].name) { absorb(i - 1, 3); i = Math.max(1, i - 1); } else i++;
   for (let i = 0; i < runs.length - 1;) if (runs[i].len < 15) { absorb(i, 2); if (i && runs[i - 1].name === runs[i].name) absorb(--i, 2); } else i++;
   return runs.map((r, i) => {
-    const on = r.name || "the path", go = bearing(r.pts, false);
-    if (!i) return { text: `Head ${COMPASS[((Math.round(go / (Math.PI / 4)) % 8) + 8) % 8]} on ${on}`, metres: Math.round(r.len) };
+    const go = bearing(r.pts, false), metres = Math.round(r.len), way = COMPASS[((Math.round(go / (Math.PI / 4)) % 8) + 8) % 8], next = runs[i + 1]?.name;
+    if (!i) return { text: `Head ${way} on ${r.name || "the footpath"}${next && next !== r.name ? ` toward ${next}` : ""}`, metres, turn: null };
     let turn = go - bearing(runs[i - 1].pts, true); turn = Math.atan2(Math.sin(turn), Math.cos(turn)) * 180 / Math.PI;
-    const how = Math.abs(turn) < 30 ? "Continue on" : Math.abs(turn) > 150 ? "Turn back onto" : `${Math.abs(turn) < 55 ? "Bear" : "Turn"} ${turn > 0 ? "left" : "right"} onto`;
-    return { text: `${how} ${on}`, metres: Math.round(r.len) };
+    const size = Math.abs(turn), how = size < 30 ? "Go straight" : size > 150 ? "Turn back" : `${size < 55 ? "Bear" : "Turn"} ${turn > 0 ? "left" : "right"}`;
+    return { text: r.name ? `${how} onto ${r.name}` : `${how} and take the footpath ${way}`, metres, turn: Math.round(turn) };
   });
 }
 

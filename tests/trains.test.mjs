@@ -324,11 +324,11 @@ test("turns are called the right way", () => {
   const map = new Streets(); // east along A St, then north up B St
   map.add({ n: ["", "A St", "B St"], e: [[1, 0, 0, 400, 0], [2, 400, 0, 0, 400]] });
   const w = map.ways({ x: 0, y: 0 }, { x: [[400, 400]] }).x;
-  assert.deepEqual(w.steps.map((s) => s.text), ["Head east on A St", "Turn left onto B St"]);
+  assert.deepEqual(w.steps.map((s) => s.text), ["Head east on A St toward B St", "Turn left onto B St"]); assert.deepEqual(w.steps.map((s) => s.turn), [null, 90]);
   assert.equal(w.metres, 400);
   // Hopping across C St and back onto A St is still one street.
   const hop = new Streets(); hop.add({ n: ["", "A St", "C St"], e: [[1, 0, 0, 200, 0], [2, 200, 0, 0, 20], [1, 200, 20, 200, 0]] });
-  assert.deepEqual(hop.ways({ x: 0, y: 0 }, { x: [[400, 20]] }).x.steps, [{ text: "Head east on A St", metres: 210 }]);
+  assert.deepEqual(hop.ways({ x: 0, y: 0 }, { x: [[400, 20]] }).x.steps, [{ text: "Head east on A St", metres: 210, turn: null }]);
 });
 
 test("never sent to a change after the last train has gone", (t) => {
@@ -433,4 +433,35 @@ test("the station you're walking to stays on the list", () => {
   const to = id("O'Hare", "Blue"), quincy = net.stations[net.byId.get(id("Quincy", "Org"))];
   for (let d = 0; d <= 500; d += 50) assert.ok(starts(net, { x: quincy.x - d, y: quincy.y }, to, quincy.id).some((s) => s.station === quincy.id), `${d} m`);
   assert.ok(!starts(net, net.stations[net.byId.get(id("Howard", "Red"))], to, quincy.id).some((s) => s.station === quincy.id)); // somewhere else entirely
+});
+
+test("after a change, the trip follows the train really due there", () => {
+  const q = idx("Quincy", "Org"), hub = idx("Clark/Lake", "Blue"), o = idx("O'Hare", "Blue"), hubId = net.stations[hub].id;
+  const routes = findRoutes(net, q, o, RUSH), r = routes.find((x) => x.legs[0].pattern.line === "Org" && x.legs.length === 2 && x.legs[1].pattern.stops[x.legs[1].from].station === hub), [one, two] = r.legs;
+  const train = (line, run, leg, min, more = {}) => ({ line, run, at: RUSH + min * 60e3, stop: leg.pattern.stops[leg.from].stop, dest: "", destStation: null, scheduled: false, delayed: false, ...more });
+  const org = train("Org", "701", one, 5), go = (list) => answer(net, [r], [org], null, RUSH, undefined, list && { [hubId]: list }).option, mins = (o) => (o.reach - RUSH) / 60e3;
+  const plain = go(); assert.deepEqual(plain.links, [null]); assert.equal(plain.reach, org.at + r.total * 1000); // nothing listed: the usual wait, as before
+  assert.deepEqual(go([]).links, [null]);
+  const there = 5 + one.ride / 60, blue = (m, more) => train("Blue", `1${m}`, two, there + m, more);
+  const got = go([blue(1), blue(3), blue(9)]); assert.equal(got.links[0].at, RUSH + (there + 3) * 60e3); // one minute is too tight to change
+  assert.ok(Math.abs(mins(got) - (there + 3 + two.ride / 60)) < 1e-6);
+  const here = { ...org, at: RUSH + (there + 4) * 60e3 }; // CTA expects this same Orange train at the change four minutes later than usual
+  assert.equal(go([here, blue(3), blue(9)]).links[0].at, RUSH + (there + 9) * 60e3);
+  assert.equal(go([blue(3, { stop: -1 }), blue(9)]).links[0].at, RUSH + (there + 9) * 60e3); // the other platform
+  assert.equal(go([blue(4, { destStation: id("Jefferson Park", "Blue") }), blue(9)]).links[0].at, RUSH + (there + 9) * 60e3); // stops short of O'Hare
+  assert.equal(go([blue(4, { scheduled: true })]).links[0].scheduled, true);
+});
+
+test("half an address lists every street it could be, with or without the space", async () => {
+  const streets = readStreets(JSON.parse(await readFile(new URL("../public/addresses.json", import.meta.url), "utf8"))), labels = (q) => findAddresses(streets, q).map((a) => a.label), wacker = "233 S Wacker Dr";
+  for (const q of ["233 s", "233s", "233 S", "233s w"]) assert.ok(looksLikeAddress(q) && labels(q).includes(wacker), q);
+  for (const q of ["233s wacker", "233swacker", "233 swacker", "233 s wacker dr"]) assert.equal(labels(q)[0], wacker, q);
+  for (const q of ["1st", "2nd", "43rd", "35th", "47th", "95th/Dan"]) assert.ok(!looksLikeAddress(q), q);
+});
+test("walks keep to named streets when a cut-through saves next to nothing", async () => {
+  const w = (await walks({ x: -591, y: -376 }, [net.stations[net.byId.get(id("Clinton", "Blue"))]], disk))[id("Clinton", "Blue")];
+  assert.ok(w.steps.length <= 4 && w.steps.every((s) => !/footpath/.test(s.text)), w.steps.map((s) => s.text).join("; ")); assert.ok(w.metres < 680);
+  const map = new Streets(); // 400 m round the corner by street, or 283 m straight across the park: that is worth a path
+  map.add({ n: ["", "A St", "B St"], e: [[1, 0, 0, 400, 0], [2, 400, 0, 0, 400], [0, 0, 0, 400, 400], [1, 0, 0, -100, 0]] });
+  assert.equal(map.ways({ x: -40, y: 0 }, { x: [[400, 400]] }).x.steps.at(-1).text, "Bear left and take the footpath northeast");
 });
