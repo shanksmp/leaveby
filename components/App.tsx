@@ -314,7 +314,7 @@ export default function App() {
         )}
         {net && view.kind === "station" && (
           <StationBoard station={net.stations[net.byId.get(view.id)!]} data={board.data} problem={board.problem} now={now} onClose={close} onRide={ride}
-            busy={now ? usuallyBusy(view.id, now, net.holidays) : null} alerts={stationAlerts(net.stations[net.byId.get(view.id)!], alerts)} onAlerts={openAlerts} />
+            busy={now ? usuallyBusy(view.id, now, net.holidays) : null} holidays={net.holidays} alerts={stationAlerts(net.stations[net.byId.get(view.id)!], alerts)} onAlerts={openAlerts} />
         )}
         {net && view.kind === "train" && train && (
           <TrainCard train={train} next={net.stations[net.byId.get(train.nextStation) ?? -1]} now={now}
@@ -326,7 +326,7 @@ export default function App() {
             onForget={() => { const none = { home: null, work: null }; setPlaces(none); savePlaces(none); }} />
         )}
         {view.kind !== "plan" && (going && net && to ? (
-          <CommuteSign net={net} from={beside ? null : from} to={to} walk={plan?.start.walk ?? options[0]?.walk ?? null}
+          <CommuteSign net={net} now={now} from={beside ? null : from} to={to} walk={plan?.start.walk ?? options[0]?.walk ?? null}
             off={plan && exit ? { station: exit.station, walk: exit.walk, door: doorAt(plan) } : null} places={places}
             result={result} problem={arrivals.problem ?? (here && !spot ? "Finding your nearest station…" : waiting && !beside ? "Finding the way there…" : null)}
             alerts={mineAlerts} around={around} checked={notices.data ? "yes" : notices.failed ? "failed" : "waiting"} onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null}

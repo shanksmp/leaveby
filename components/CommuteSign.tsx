@@ -8,10 +8,10 @@ import { doorAt, placeAt, type Plan } from "@/lib/start";
 import type { Places } from "@/lib/trip";
 import type { Relevant } from "@/lib/alerts";
 import { AlertRow } from "./Alerts";
-import { Icon } from "./bits";
+import { AskCta, Icon } from "./bits";
 
-export default function CommuteSign({ net, from, to, walk, places, result, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk, off, other, onSwitch }: {
-  net: Network; /** The start station, once we know it. */ from: string | null; to: string; /** Minutes on foot, or null when starting at the station. */ walk: number | null; places: Places; result: Answer | null; problem: string | null;
+export default function CommuteSign({ net, now, from, to, walk, places, result, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk, off, other, onSwitch }: {
+  net: Network; now: number; /** The start station, once we know it. */ from: string | null; to: string; /** Minutes on foot, or null when starting at the station. */ walk: number | null; places: Places; result: Answer | null; problem: string | null;
   /** CTA alerts that touch this trip, and whether we managed to ask. */
   alerts: Relevant; /** Trouble this answer steers around. */ around: Alert[]; checked: "yes" | "waiting" | "failed";
   onFlip(): void; onEdit(): void; onEnd(): void; onSave(as: "home" | "work"): void; onRide(run: string): void; onAlerts(): void; /** Null when there is no way to show. */ onWalk: (() => void) | null; /** For an address: where to get off, the walk from there, and when you'd be at the door. */ off: { station: string; walk: number | null; door: number } | null;
@@ -54,7 +54,15 @@ export default function CommuteSign({ net, from, to, walk, places, result, probl
           </p>
         </>
       ) : (
-        <><p className="waiting">{problem ?? (result?.kind === "none" ? result.reason : "Checking the next trains…")}</p>{trouble}</>
+        result?.kind === "none" && result.unsure && !problem ? (
+          <>
+            <p className="leave unsure">Can&apos;t confirm a train yet</p>
+            <p className="change">{result.reason}</p>
+            {result.unsure.arriving.length > 0 && from && <p className="more">{lineName(result.unsure.line)} trains due to arrive at {name(from)}: {result.unsure.arriving.map((t) => clock(t)).join(", ")}. CTA doesn&apos;t say when they leave again.</p>}
+            {trouble}
+            <AskCta now={now} holidays={net.holidays} />
+          </>
+        ) : <><p className="waiting">{problem ?? (result?.kind === "none" ? result.reason : "Checking the next trains…")}</p>{trouble}</>
       )}
       {other?.plan.result?.kind === "go" && (
         <p className="other"><span><b>{other.why === "faster" ? "Faster now" : "Avoids the trouble"}:</b> {lineName(other.plan.result.option.arrival.line)} from {name(other.plan.start.station)}, {other.plan.start.walk} min walk. {off ? "At the door" : "Arrive"} about {clockFull(doorAt(other.plan))}.</span> <button className="link" onClick={onSwitch}>Switch</button></p>

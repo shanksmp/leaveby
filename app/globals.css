@@ -63,6 +63,8 @@ h2 { font-size: 25px; line-height: 1.05; font-weight: 700; text-wrap: balance; }
 .status.warn { background: var(--amber); color: var(--ink); border-radius: 8px; padding: 8px 11px; margin: 2px 0 6px; }
 .change { margin-top: 4px; }
 .more { margin-top: 4px; color: #b9c8ce; font-size: 14px; }
+.sign .unsure { font-size: 30px; line-height: 1.1; margin-top: 10px; }
+.ask { margin-top: 12px; } .ask a { display: inline-block; padding: 10px 16px; margin-bottom: 6px; border-radius: 10px; background: #0b6fa4; color: #fff; font-weight: 600; text-decoration: none; } .ask small { display: block; font-size: 13px; line-height: 1.4; } .sign .ask small { color: #b9c8ce; }
 .waiting { padding: 18px 0 6px; font-size: 17px; }
 .start { --line: var(--star); padding-top: 16px; }
 .start .leave { font-size: 46px; line-height: .95; font-weight: 800; margin: 0 0 10px; }

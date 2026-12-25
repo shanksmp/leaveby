@@ -465,3 +465,21 @@ test("walks keep to named streets when a cut-through saves next to nothing", asy
   map.add({ n: ["", "A St", "B St"], e: [[1, 0, 0, 400, 0], [2, 400, 0, 0, 400], [0, 0, 0, 400, 400], [1, 0, 0, -100, 0]] });
   assert.equal(map.ways({ x: -40, y: 0 }, { x: [[400, 400]] }).x.steps.at(-1).text, "Bear left and take the footpath northeast");
 });
+
+const { answersNow } = await import("../lib/contact.ts");
+test("with no departure listed we say we don't know, and never that none is coming or to set off", () => {
+  const h = idx("Howard", "Red"), to = idx("Jackson", "Red"), routes = findRoutes(net, h, to, RUSH), red = routes.find((r) => r.legs[0].pattern.line === "Red"), leg = red.legs[0];
+  const base = { line: "Red", dest: "Howard", destStation: net.stations[h].id, scheduled: false, delayed: false, stop: -1 }, inn = [4, 9].map((m, i) => ({ ...base, run: `8${i}`, at: RUSH + m * 60e3 }));
+  const a = answer(net, [red], inn, 5, RUSH); assert.equal(a.kind, "none"); assert.deepEqual(a.unsure, { line: "Red", arriving: inn.map((x) => x.at) });
+  assert.match(a.reason, /Don't head out yet/); assert.doesNotMatch(a.reason, /no trains|every \d/i);
+  assert.deepEqual(answer(net, [red], [], 5, RUSH).unsure.arriving, []);
+  assert.deepEqual(answer(net, [...routes].sort((x) => (x === red ? 1 : -1)), inn, 5, RUSH).unsure, { line: "Red", arriving: inn.map((x) => x.at) }); // whichever line would be quicker
+  const out = { ...base, run: "90", dest: "95th/Dan Ryan", destStation: null, stop: leg.pattern.stops[leg.from].stop, at: RUSH + 12 * 60e3 };
+  assert.equal(answer(net, [red], [...inn, out], 5, RUSH).kind, "go"); // as soon as CTA lists one
+  assert.equal(answer(net, [red], [out], 30, RUSH).unsure, undefined); // listed, just too far to walk
+  assert.equal(answer(net, [], [], 5, NIGHT).unsure, undefined); // closed for the night by the timetable
+});
+test("CTA's phone is offered only when a person answers", () => {
+  const at = (d, h, m = 0) => answersNow(fromChicago(2027, 1, d, h, m), net.holidays);
+  assert.ok(at(13, 7) && at(13, 17, 29)); assert.ok(!at(13, 6, 59) && !at(13, 17, 30) && !at(16, 12) && !at(17, 12) && !at(1, 12));
+});

@@ -1,5 +1,6 @@
 import { LINES, lineName } from "@/lib/lines";
 import type { LineId } from "@/lib/types";
+import { answersNow, CTA_HOURS, CTA_PHONE } from "@/lib/contact";
 
 export function LineTag({ line, short }: { line: LineId; short?: boolean }) {
   return <span className="tag" style={{ background: LINES[line].color, color: LINES[line].ink }}>{short ? LINES[line].name : lineName(line)}</span>;
@@ -20,4 +21,11 @@ const PATHS = {
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>;
+}
+
+/** Where to ask when we can't tell. Only offers a call when somebody is there to answer. */
+export function AskCta({ now, holidays }: { now: number; holidays: Record<string, number> }) {
+  return answersNow(now, holidays)
+    ? <p className="ask"><a href={`tel:+${CTA_PHONE.replace(/-/g, "")}`}>Call CTA to check</a><small>{CTA_PHONE}. A person answers {CTA_HOURS}.</small></p>
+    : <p className="ask"><small>CTA&apos;s phone line ({CTA_PHONE}) is likely closed now. A person answers {CTA_HOURS}.</small></p>;
 }
