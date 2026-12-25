@@ -10,15 +10,15 @@ const live = process.env.NODE_ENV === "production"; // development tools need mo
 const config: NextConfig = {
   poweredByHeader: false,
   async headers() {
-    // Both change only when the app is rebuilt, so let browsers and the CDN keep them for a day.
-    const kept = ["/network.json", "/maplibre/:file*"].map((source) => ({
+    // These change only when the app is rebuilt, so let browsers and the CDN keep them for a day.
+    const kept = ["/network.json", "/maplibre/:file*", "/walk/:file*"].map((source) => ({
       source, headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
     }));
     return [...kept, { source: "/:path*", headers: [
       ...(live ? [{ key: "Content-Security-Policy", value: policy }] : []),
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
     ] }];
   },
 };

@@ -52,7 +52,7 @@ try {
   if (P.mobile) await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   if (P.cpu > 1) await send("Emulation.setCPUThrottlingRate", { rate: P.cpu });
   if (P.net) await send("Network.emulateNetworkConditions", { offline: false, latency: P.net.latency, downloadThroughput: P.net.down, uploadThroughput: P.net.up });
-  if (arg("trip")) { const [home, work] = arg("trip").split(","); await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem("leaveby.trip.v1", ${JSON.stringify(JSON.stringify({ home, work, homeWalk: 6, workWalk: 4 }))})` }); }
+  if (arg("trip")) { const [from, to] = arg("trip").split(","); await send("Page.addScriptToEvaluateOnNewDocument", { source: `sessionStorage.setItem("leaveby.going.v1", ${JSON.stringify(JSON.stringify({ from, to }))})` }); }
   await send("Page.navigate", { url: `${base}/?perf${arg("query", "")}` });
   for (let i = 0; i < 80; i++) { await wait(250); if (await run('performance.getEntriesByName("map-complete").length > 0 && !!window.leaveby')) break; }
   const load = await run(`(()=>{const m=Object.fromEntries(performance.getEntriesByType("mark").filter(e=>e.name.startsWith("map")).map(e=>[e.name,Math.round(e.startTime)])); return {firstText:Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime), ...m};})()`);
@@ -108,7 +108,7 @@ try {
   report.pixelRatio = await run("leaveby.map.getPixelRatio()");
   if (only === "look") { // every panel, one picture each
     const press = (label) => `[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent).includes("${label}")).click()`;
-    const steps = { station: 'leaveby.ev.onStation("41220")', find: press("Find a station"), about: `document.querySelector(".source").click()`, howard: 'leaveby.ev.onStation("40900")', alerts: `document.querySelector(".source.warn, .about .link, .alert-row")?.click()`, edit: `${press("Close")}; setTimeout(() => ${press(arg("trip") ? "Edit trip" : "Set up my trip")}, 100)`, flat: `${press("Close")}; ${press("2D map")}` };
+    const steps = { station: 'leaveby.ev.onStation("41220")', find: press("Find a station"), about: `document.querySelector(".source").click()`, howard: 'leaveby.ev.onStation("40900")', alerts: `document.querySelector(".source.warn, .about .link, .alert-row")?.click()`, edit: `${press("Close")}; setTimeout(() => ${press(arg("trip") ? "Change trip" : "Choose a station")}, 100)`, flat: `${press("Close")}; ${press("2D map")}` };
     for (const [name, js] of Object.entries(steps)) { await run(`void (() => { ${js} })()`); await wait(1900); await shot(`look-${name}`);
       if (name === "station") report.metresFromTappedStation = await run(`(()=>{const c=leaveby.map.getCenter(); return Math.round(Math.hypot((c.lng+87.652866)*82900,(c.lat-41.925051)*111200))})()`); }
   }

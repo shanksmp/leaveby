@@ -1,4 +1,4 @@
-import { AttributionControl, Map as MapView, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
+import { AttributionControl, LngLat, Map as MapView, Marker, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { toLngLat } from "../geo";
 import { courseAt, placeReport, type Course, middle, queues, trainLength } from "../motion";
@@ -55,6 +55,7 @@ export class TransitMap {
       const fx = this.light.layers();
       map.addLayer(fx.water, "street-small"); map.addLayer(fx.buildings, "area-names");
       map.addLayer(this.rails, "area-names");
+      this.setWalk(this.way);
       if (this.opt.flat) map.setLayoutProperty("buildings", "visibility", "none");
       (map.getSource("stations") as GeoJSONSource).setData({
         type: "FeatureCollection",
@@ -234,6 +235,29 @@ export class TransitMap {
     this.go({ center: toLngLat(s.x, s.y), zoom: Math.max(15.4, Math.min(16.5, this.map.getZoom())), pitch: this.opt.flat ? 0 : 60 });
   }
   toHome(home: string | null) { this.opt.home = home; this.go(this.homeView()); }
+  private me: Marker | null = null;
+  /** The dot that shows where you are. */
+  setHere(at: { x: number; y: number } | null) {
+    if (!at) { this.me?.remove(); this.me = null; return; }
+    if (!this.me) { const el = document.createElement("div"); el.className = "me"; el.setAttribute("aria-label", "You are here"); this.me = new Marker({ element: el }); }
+    this.me.setLngLat(toLngLat(at.x, at.y)).addTo(this.map);
+  }
+  private way: [number, number][] | null = null;
+  /** The way on foot, drawn as a blue line. */
+  setWalk(line: [number, number][] | null) {
+    this.way = line;
+    (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: line ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } }] : [] });
+  }
+  /** Shows the whole walk, from above enough to follow it. */
+  toWalk(line: [number, number][]) {
+    const all = line.map(([x, y]) => toLngLat(x, y)), lng = all.map((p) => p[0]), lat = all.map((p) => p[1]), p = this.opt.padding;
+    const bearing = this.opt.flat ? 0 : this.map.getBearing(), pitch = this.opt.flat ? 0 : 40, edge = innerWidth < 720 ? 45 : 90;
+    const free = Math.max(160, innerHeight - p.top - p.bottom), side = Math.min(edge, free / 5);
+    // The camera already allows for the panel, so only the margin is asked for here.
+    this.map.setPadding(p);
+    const cam = this.map.cameraForBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: side, bearing, pitch, maxZoom: 16.6 });
+    if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }); }
+  }
   zoomBy(d: number) {
     if (this.followId) this.follow.zoom = Math.max(13, Math.min(18, this.follow.zoom + d));
     else this.map.easeTo({ zoom: this.map.getZoom() + d, duration: this.opt.calm ? 0 : 260 });

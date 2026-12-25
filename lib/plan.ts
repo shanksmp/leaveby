@@ -1,4 +1,4 @@
-// Turns "home station, work station, walking time" into one instruction.
+// Turns "from here, to there, walking time" into one instruction.
 import { chicago, dayKind } from "./chicago";
 import { LINES } from "./lines";
 import type { Network, Pattern } from "./network";
@@ -77,7 +77,7 @@ export type Option = { arrival: Arrival; route: Route; board: number; reach: num
 export type Answer =
   | { kind: "none"; reason: string }
   | {
-      kind: "go"; option: Option; /** Whole minutes until you should leave, with SPARE minutes in hand. */ leaveIn: number;
+      kind: "go"; option: Option; /** Whole minutes until you should leave with SPARE minutes in hand or, with no walk to count, until the train. */ leaveIn: number;
       later: Option[]; level: "ok" | "warn"; status: string; every: number | null;
     };
 
@@ -95,14 +95,14 @@ function serves(net: Network, a: Arrival, leg: Leg) {
 /** Minutes to spare on the platform. In a recording of live trains (24 Dec 2026), about 1 in 100 predictions had the train coming more than two minutes early. */
 export const SPARE = 2;
 
-export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number, now: number): Answer {
+export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number | null, now: number): Answer {
   if (!routes.length) return { kind: "none", reason: "No trains run between these stations at this hour." };
   const options: Option[] = [];
   for (const a of arrivals) {
     const route = routes.find((r) => serves(net, a, r.legs[0])); // routes come best first
     if (route && a.at > now) options.push({ arrival: a, route, board: a.at, reach: a.at + route.total * 1000 });
   }
-  const walk = walkMin * 60e3;
+  const walk = (walkMin ?? 0) * 60e3, spare = walkMin === null ? 0 : SPARE * 60e3;
   const catchable = options.filter((o) => o.board - walk >= now - 20e3);
   if (!catchable.length) return { kind: "none", reason: options.length ? "You can't reach any train due in the next hour in time." : "No trains are predicted here in the next hour." };
   // First to get you there, but every change has to save at least four minutes: connections are only estimates.
@@ -127,7 +127,7 @@ export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkM
   else if (wait >= tooLong) status = before ? `Long gap: ${Math.round(wait)} min between trains right now.` : `Long gap: no train for the next ${Math.round(wait)} min.`;
   else if (after !== null && after >= tooLong) status = `Don't miss this one. The next is ${Math.round(after)} min later.`;
   else { level = "ok"; status = "Running normally"; }
-  return { kind: "go", option: pick, leaveIn: Math.max(0, Math.floor((pick.board - walk - SPARE * 60e3 - now) / 60e3)), later, level, status, every };
+  return { kind: "go", option: pick, leaveIn: Math.max(0, Math.floor((pick.board - walk - spare - now) / 60e3)), later, level, status, every };
 }
 
 /** "Change at Fullerton for the Brown Line" for each change of train. */

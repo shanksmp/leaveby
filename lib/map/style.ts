@@ -17,6 +17,7 @@ export function mapStyle(): StyleSpecification {
         type: "vector", url: "https://tiles.openfreemap.org/planet",
         attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://openmaptiles.org">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       },
+      walk: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       stations: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     light: { anchor: "map", position: [1.4, 215, 38], color: "#ffffff", intensity: 0.22 },
@@ -36,6 +37,11 @@ export function mapStyle(): StyleSpecification {
         id: "street-small", type: "line", source: "city", "source-layer": "transportation", minzoom: 12.5,
         filter: ["in", ["get", "class"], ["literal", ["minor", "tertiary"]]],
         paint: { "line-color": STREET, "line-width": width(0.2, 1.4, 16) },
+      },
+      {
+        id: "path", type: "line", source: "city", "source-layer": "transportation", minzoom: 14,
+        filter: ["==", ["get", "class"], "path"],
+        paint: { "line-color": "#b9c4bf", "line-width": width(0.3, 0.7, 3), "line-dasharray": [3, 1.5] },
       },
       {
         id: "street-main", type: "line", source: "city", "source-layer": "transportation",
@@ -66,6 +72,29 @@ export function mapStyle(): StyleSpecification {
           "text-max-width": 7, "symbol-sort-key": ["coalesce", ["get", "rank"], 99], "text-padding": 14,
         },
         paint: { "text-color": "#6d7f86", "text-halo-color": PAPER, "text-halo-width": 1.4 },
+      },
+      {
+        id: "walk-edge", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 17, 12] },
+      },
+      {
+        id: "walk-line", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#0b78b6", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.2, 17, 6.5] },
+      },
+      {
+        id: "street-names", type: "symbol", source: "city", "source-layer": "transportation_name", minzoom: 13.5,
+        filter: ["in", ["get", "class"], ["literal", ["primary", "secondary", "tertiary", "minor", "trunk"]]],
+        layout: {
+          "symbol-placement": "line", "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]], "text-font": FONT,
+          "text-size": ["interpolate", ["linear"], ["zoom"], 14, 9.5, 17, 12.5], "symbol-spacing": 320, "text-padding": 6,
+        },
+        paint: { "text-color": "#4d6069", "text-halo-color": "rgba(248,250,249,.92)", "text-halo-width": 1.5 },
+      },
+      {
+        id: "landmarks", type: "symbol", source: "city", "source-layer": "poi", minzoom: 14.2,
+        filter: ["all", ["has", "name"], ["in", ["get", "class"], ["literal", ["stadium", "museum", "attraction", "zoo", "park", "college", "library", "theatre", "town_hall"]]], ["<=", ["get", "rank"], ["step", ["zoom"], 8, 15.5, 20, 16.5, 60]]],
+        layout: { "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]], "text-font": FONT, "text-size": 11, "text-max-width": 8, "symbol-sort-key": ["get", "rank"], "text-padding": 10 },
+        paint: { "text-color": "#3f6b4d", "text-halo-color": "rgba(248,250,249,.92)", "text-halo-width": 1.5 },
       },
       {
         id: "station-names", type: "symbol", source: "stations", minzoom: 11.6,

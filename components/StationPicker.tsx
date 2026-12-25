@@ -46,7 +46,7 @@ export default function StationPicker({ net, label, value, onPick, autoFocus, hi
           {found.map((s, i) => (
             <li key={s.id} id={`${id}-${s.id}`} role="option" aria-selected={i === at} onPointerDown={(e) => e.preventDefault()}
               onClick={() => { pick(i); (document.activeElement as HTMLElement | null)?.blur(); }}>
-              <span>{s.name}</span><LineDots lines={s.lines} />
+              <span>{s.name}<small>{s.lines.map((l) => LINES[l].name).join(", ")}</small></span><LineDots lines={s.lines} />
             </li>
           ))}
           {!found.length && <li className="none">No station matches “{query}”.</li>}

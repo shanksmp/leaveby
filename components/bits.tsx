@@ -14,6 +14,8 @@ export function LineDots({ lines }: { lines: LineId[] }) {
 const PATHS = {
   close: "M5 5l10 10M15 5L5 15", swap: "M6 4v11M6 4L3 7M6 4l3 3M14 16V5M14 16l-3-3M14 16l3-3", plus: "M10 4v12M4 10h12", minus: "M4 10h12",
   left: "M4 4v5h5M4.500 9a6.500 6.500 0 1 1 1 6", right: "M16 4v5h-5M15.500 9a6.500 6.500 0 1 0-1 6",
+  walk: "M11 4.500a1.300 1.300 0 1 0 0-2.600 1.300 1.300 0 0 0 0 2.600zM10.500 7L9 11.500l3 2.500 1 4M9 11.500L8 15l-2.500 3M10.500 7L7 8.500 6 11.500M10.500 7l1.500 2.500 3 1",
+  spot: "M10 2v3M10 15v3M2 10h3M15 10h3M10 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
   search: "M9 14.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM13 13l4 4", home: "M3.500 9.500L10 4l6.500 5.500M5.500 8.500V16h9V8.500", edit: "M4 16l1-4 8.500-8.500 3 3L8 15z",
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {

@@ -31,6 +31,11 @@ Service alerts come from CTA's separate Customer Alerts feed, which needs no key
 everyone. "Running normally" needs both the train times and the alerts to look clear; if the alerts can't be reached, the app says so.
 CTA's severity numbers don't separate delays from station news, so `lib/server/alerts.ts` sorts alerts by wording and start time.
 
+Trips go from where you are, or from a station you pick, to any station (`lib/start.ts`). The browser's location is turned into up to three
+stations worth walking to, and the one that gets you there first wins. The walk is measured along Chicago's street grid at an easy pace; it
+doesn't know about rivers, expressways or station entrances. The position stays in the page: the server only sees which stations were looked up.
+Starting from a station shows minutes to the train, because there is no walk to count. Home and Work are optional shortcuts (`lib/trip.ts`).
+
 "Leave in" allows for the walk plus 2 spare minutes (`SPARE` in `lib/plan.ts`), because trains sometimes come earlier than predicted. A train
 you can only just reach is still offered, as "Leave now".
 
@@ -77,6 +82,9 @@ https://overpass-turbo.eu with `out tags geom` as JSON, then run
 - Data provided by Chicago Transit Authority, under its developer licence. Not affiliated with or endorsed by CTA. Don't add CTA logos or
   maps, or put "CTA", "Train Tracker" or "official" at the start of the name. CTA's terms don't mention ads: ask before running any.
 - Station entry counts: Chicago Transit Authority, through the City of Chicago data portal.
+- Walking directions (`lib/walk.ts`) are worked out in the browser from `public/walk/`: Chicago's streets and paths within walking distance of an 'L'
+  station, cut into one-kilometre squares by `scripts/build-walk.mjs`. They come from OpenStreetMap, so those files are under the ODbL too. The page only
+  fetches the squares around you, so the server can tell roughly which neighbourhood you're in, but never your position.
 - Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. The on-screen credit must stay. Track positions in `public/network.json`
   are adjusted using OpenStreetMap, so that file is shared under the ODbL.
 - Fonts: Big Shoulders and Instrument Sans (SIL Open Font License).

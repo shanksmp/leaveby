@@ -1,0 +1,107 @@
+// Walking directions, worked out in the browser from small squares of street map, so your position never leaves it.
+import type { Spot } from "./start";
+
+export type Step = { text: string; metres: number };
+export type Walk = { metres: number; minutes: number; /** Metres east and north of the Loop. */ line: [number, number][]; steps: Step[] };
+type Square = { n: string[]; e: number[][] };
+type Index = { tiles: string[]; doors: Record<string, [number, number][]> };
+
+const SIDE = 1000, UNIT = 2, MARGIN = 500; // must match scripts/build-walk.mjs
+const PACE = 80, PLATFORM = 1; // as in start.ts
+
+type Edge = { to: string; len: number; name: string; pts: [number, number][] };
+export class Streets {
+  readonly links = new Map<string, Edge[]>();
+  private list: { a: string; b: string; name: string; pts: [number, number][] }[] = [];
+  add(s: Square) {
+    for (const f of s.e) {
+      const pts: [number, number][] = []; let x = 0, y = 0;
+      for (let i = 1; i < f.length; i += 2) { x += f[i]; y += f[i + 1]; pts.push([x / UNIT, y / UNIT]); }
+      this.join(pts, s.n[f[0]]); this.list.push({ a: key(pts[0]), b: key(pts[pts.length - 1]), name: s.n[f[0]], pts });
+    }
+  }
+  private join(pts: [number, number][], name: string) {
+    const a = key(pts[0]), b = key(pts[pts.length - 1]), len = length(pts);
+    this.link(a, { to: b, len, name, pts }); this.link(b, { to: a, len, name, pts: [...pts].reverse() });
+  }
+  private link(a: string, e: Edge) { const l = this.links.get(a); if (l) l.push(e); else this.links.set(a, [e]); }
+
+  /** Shortest walk from `spot` to each set of doors. */
+  ways(spot: Spot, targets: Record<string, [number, number][]>): Record<string, Walk> {
+    const here: [number, number] = [spot.x, spot.y]; let best = Infinity, on: { pts: [number, number][]; name: string; i: number; p: [number, number] } | null = null;
+    for (const e of this.list) for (let i = 1; i < e.pts.length; i++) {
+      const [a, b] = [e.pts[i - 1], e.pts[i]], dx = b[0] - a[0], dy = b[1] - a[1], u = Math.max(0, Math.min(1, ((here[0] - a[0]) * dx + (here[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      const p: [number, number] = [a[0] + u * dx, a[1] + u * dy], d = Math.hypot(p[0] - here[0], p[1] - here[1]);
+      if (d < best) { best = d; on = { pts: e.pts, name: e.name, i, p }; }
+    }
+    if (!on || best > 400) return {};
+    // Two ways to set off: each end of the stretch we're standing on.
+    const { pts, i, p, name } = on, starts = [[p, ...pts.slice(i)], [p, ...pts.slice(0, i).reverse()]] as [number, number][][];
+    const cost = new Map<string, number>(), from = new Map<string, { prev: string | null; e: Edge }>(), heap = new Heap();
+    for (const s of starts) { const to = key(s[s.length - 1]), len = length(s); if (len < (cost.get(to) ?? Infinity)) { cost.set(to, len); from.set(to, { prev: null, e: { to, len, name, pts: s } }); heap.push(len, to); } }
+    const want = new Map<string, string[]>(); for (const [id, doors] of Object.entries(targets)) for (const d of doors) { const k = key([d[0] / UNIT, d[1] / UNIT]); want.set(k, [...(want.get(k) ?? []), id]); }
+    const out: Record<string, Walk> = {}, left = new Set(Object.keys(targets)), done = new Set<string>();
+    while (left.size) {
+      const top = heap.pop(); if (!top) break; const [c, k] = top; if (done.has(k)) continue; done.add(k);
+      for (const id of want.get(k) ?? []) if (left.delete(id)) {
+        const edges: Edge[] = []; for (let at: string | null = k; at;) { const f: { prev: string | null; e: Edge } = from.get(at)!; edges.unshift(f.e); at = f.prev; }
+        const metres = c + best;
+        out[id] = { metres: Math.round(metres), minutes: Math.ceil(metres / PACE) + PLATFORM, line: [here, ...edges.flatMap((e, n) => (n ? e.pts.slice(1) : e.pts))], steps: steps(edges) };
+      }
+      for (const e of this.links.get(k) ?? []) { const t = c + e.len; if (t < (cost.get(e.to) ?? Infinity)) { cost.set(e.to, t); from.set(e.to, { prev: k, e }); heap.push(t, e.to); } }
+    }
+    return out;
+  }
+}
+const key = (p: [number, number]) => `${Math.round(p[0] * UNIT)},${Math.round(p[1] * UNIT)}`;
+const length = (p: [number, number][]) => { let s = 0; for (let i = 1; i < p.length; i++) s += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return s; };
+
+class Heap {
+  private h: [number, string][] = [];
+  push(c: number, k: string) { const h = this.h; let i = h.push([c, k]) - 1; while (i) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } }
+  pop() { const h = this.h, top = h[0], last = h.pop(); if (h.length && last) { h[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; }
+}
+
+const COMPASS = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
+const bearing = (p: [number, number][], end: boolean) => { // over the first or last 25 m, so a kink at the corner doesn't matter
+  const q = end ? [...p].reverse() : p; let far = q[q.length - 1]; for (let i = 1, s = 0; i < q.length; i++) { s += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (s > 25) { far = q[i]; break; } }
+  const a = Math.atan2(far[1] - q[0][1], far[0] - q[0][0]); return end ? a + Math.PI : a;
+};
+/** One instruction per street. Nameless scraps shorter than a crossing are folded into the street before them. */
+function steps(edges: Edge[]): Step[] {
+  const runs: { name: string; pts: [number, number][]; len: number }[] = [];
+  for (const e of edges) {
+    if (!e.len) continue; const r = runs[runs.length - 1];
+    if (r && (r.name === e.name || (!e.name && e.len < 40))) { r.pts = [...r.pts, ...e.pts.slice(1)]; r.len += e.len; }
+    else if (r && !r.name && r.len < 40 && runs.length === 1) { r.name = e.name; r.pts = [...r.pts, ...e.pts.slice(1)]; r.len += e.len; }
+    else runs.push({ name: e.name, pts: e.pts, len: e.len });
+  }
+  // Crossing a road is not a turn: a short hop between two stretches of one street belongs to it, and other hops to whatever comes next.
+  const absorb = (i: number, n: number) => { const part = runs.slice(i, i + n), last = part[n - 1]; runs.splice(i, n, { name: last.name, pts: part.flatMap((r, k) => (k ? r.pts.slice(1) : r.pts)), len: part.reduce((s, r) => s + r.len, 0) }); };
+  for (let i = 1; i < runs.length - 1;) if (runs[i].len < 25 && runs[i - 1].name === runs[i + 1].name) { absorb(i - 1, 3); i = Math.max(1, i - 1); } else i++;
+  for (let i = 0; i < runs.length - 1;) if (runs[i].len < 15) { absorb(i, 2); if (i && runs[i - 1].name === runs[i].name) absorb(--i, 2); } else i++;
+  return runs.map((r, i) => {
+    const on = r.name || "the path", go = bearing(r.pts, false);
+    if (!i) return { text: `Head ${COMPASS[((Math.round(go / (Math.PI / 4)) % 8) + 8) % 8]} on ${on}`, metres: Math.round(r.len) };
+    let turn = go - bearing(runs[i - 1].pts, true); turn = Math.atan2(Math.sin(turn), Math.cos(turn)) * 180 / Math.PI;
+    const how = Math.abs(turn) < 30 ? "Continue on" : Math.abs(turn) > 150 ? "Turn back onto" : `${Math.abs(turn) < 55 ? "Bear" : "Turn"} ${turn > 0 ? "left" : "right"} onto`;
+    return { text: `${how} ${on}`, metres: Math.round(r.len) };
+  });
+}
+
+// ---------- loading only the squares a walk could cross ----------
+export type Loader = (file: string) => Promise<unknown>;
+const web: Loader = async (file) => { const r = await fetch(`/walk/${file}`, { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`walk ${r.status}`); return r.json(); };
+let index: Promise<Index> | null = null; const squares = new Map<string, Promise<Square>>();
+
+/** The way on foot to each station that can be reached. Throws if the street map can't be loaded. */
+export async function walks(spot: Spot, stations: { id: string; x: number; y: number }[], load: Loader = web): Promise<Record<string, Walk>> {
+  if (!stations.length) return {};
+  index ??= (load("index.json") as Promise<Index>).catch((e) => { index = null; throw e; });
+  const { tiles, doors } = await index, have = new Set(tiles), xs = [spot.x, ...stations.map((s) => s.x)], ys = [spot.y, ...stations.map((s) => s.y)], need: string[] = [];
+  for (let x = Math.floor((Math.min(...xs) - MARGIN) / SIDE); x <= Math.floor((Math.max(...xs) + MARGIN) / SIDE); x++)
+    for (let y = Math.floor((Math.min(...ys) - MARGIN) / SIDE); y <= Math.floor((Math.max(...ys) + MARGIN) / SIDE); y++) if (have.has(`${x}_${y}`)) need.push(`${x}_${y}`);
+  const got = await Promise.all(need.map((k) => { let p = squares.get(k); if (!p) { p = (load(`${k}.json`) as Promise<Square>).catch((e) => { squares.delete(k); throw e; }); squares.set(k, p); } return p; }));
+  const streets = new Streets(); got.forEach((s) => streets.add(s));
+  return streets.ways(spot, Object.fromEntries(stations.map((s) => [s.id, doors[s.id] ?? []])));
+}

@@ -259,3 +259,73 @@ test("a slow or broken feed neither keeps people waiting nor gets hammered", asy
     await assert.rejects(get("x")); // too old to show
   } finally { clock.mock.restore(); quiet.mock.restore(); }
 });
+
+const { starts, choose, walkTo, spotAt } = await import("../lib/start.ts");
+const { likely } = await import("../lib/trip.ts");
+test("your location becomes sensible start stations", () => {
+  const wrigley = spotAt(-87.6553, 41.9484), addison = id("Addison", "Red"), lake = id("Clark/Lake", "Blue");
+  const s = starts(net, wrigley, lake);
+  assert.equal(s[0].station, addison);
+  assert.ok(s[0].walk >= 2 && s[0].walk <= 6, `${s[0].walk} min`);
+  assert.ok(s.length <= 3 && !s.some((x) => x.station === lake));
+  // Standing on every station in turn: it is offered first, a minute or two away, and another line is offered when one is near.
+  for (const st of net.stations) { const [first] = starts(net, st, st.id === lake ? addison : lake); if (st.id !== lake) assert.ok(first.walk <= 3, st.name); }
+  assert.deepEqual(starts(net, spotAt(-88.3, 41.9), lake), []); // far out in the suburbs
+  assert.ok(starts(net, spotAt(-87.6309, 41.8857), addison).some((x) => net.stations[net.byId.get(x.station)].lines.includes("Red"))); // City Hall: the Red Line is round the corner
+});
+
+test("the best start wins, and doesn't flicker", () => {
+  const plan = (station, walk, min) => ({ start: { station, walk }, result: min === null ? null : { kind: "go", option: { reach: RUSH + min * 60e3, route: { hassle: 0 } } } });
+  assert.equal(choose([plan("a", 3, 30), plan("b", 9, 20)], null).start.station, "b"); // ten minutes sooner is worth six more on foot
+  assert.equal(choose([plan("a", 3, 21), plan("b", 9, 20)], null).start.station, "a");
+  assert.equal(choose([plan("a", 3, 24), plan("b", 3, 23)], "a").start.station, "a");
+  assert.equal(choose([plan("a", 3, null), plan("b", 9, 20)], "a").start.station, "b");
+  assert.equal(choose([], null), undefined);
+});
+
+test("starting at a station counts minutes to the train, with no walk made up", () => {
+  const a = idx("Merchandise Mart", "Brn"), b = idx("Western", "Brn"), routes = findRoutes(net, a, b, RUSH);
+  const r = answer(net, routes, [{ run: "1", line: "Brn", dest: "Kimball", destStation: null, stop: 30090, at: RUSH + 4 * 60e3, scheduled: false, delayed: false }], null, RUSH);
+  assert.equal(r.leaveIn, 4);
+});
+
+test("the likely trip: work in the morning, home later, never where you already are", () => {
+  const p = { home: id("Southport", "Brn"), work: id("Clark/Lake", "Blue") }, stand = (x) => net.stations[net.byId.get(x)], EVE = fromChicago(2027, 1, 13, 18, 0);
+  assert.equal(likely(net, p, stand(p.home), RUSH), p.work);
+  assert.equal(likely(net, p, stand(p.work), EVE), p.home);
+  assert.equal(likely(net, p, stand(p.home), EVE), p.work);
+  assert.equal(likely(net, { home: p.home, work: null }, stand(p.work), EVE), null);
+});
+
+const { walks, Streets } = await import("../lib/walk.ts");
+const { readFile } = await import("node:fs/promises");
+const disk = async (f) => JSON.parse(await readFile(new URL(`../public/walk/${f}`, import.meta.url), "utf8"));
+test("walks follow real streets", async () => {
+  const go = async (lng, lat, st) => (await walks(spotAt(lng, lat), [net.stations[net.byId.get(st)]], disk))[st];
+  const w = await go(-87.6553, 41.9484, id("Addison", "Red"));
+  assert.ok(w.metres > 250 && w.metres < 500, `${w.metres} m`);
+  assert.ok(w.steps.some((s) => /Addison/.test(s.text)));
+  // Tracks and Lake Shore Drive are in the way, so Soldier Field is much further than it looks. 2,250 m by an independent router.
+  const s = await go(-87.6167, 41.8623, id("Roosevelt", "Red"));
+  assert.ok(s.metres > 2100 && s.metres < 2450, `${s.metres} m`);
+  const line = s.line.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - s.line[i][0], p[1] - s.line[i][1]), 0);
+  assert.ok(Math.abs(line - s.metres) < 5, "the line drawn is as long as the walk");
+});
+
+test("every station can be walked to", async () => {
+  for (const s of net.stations) {
+    const got = (await Promise.all([[250, 0], [-250, 0], [0, 250], [0, -250]].map(([x, y]) => walks({ x: s.x + x, y: s.y + y }, [s], disk)))).filter((w) => w[s.id]);
+    assert.ok(got.length >= 2, s.name);
+  }
+});
+
+test("turns are called the right way", () => {
+  const map = new Streets(); // east along A St, then north up B St
+  map.add({ n: ["", "A St", "B St"], e: [[1, 0, 0, 400, 0], [2, 400, 0, 0, 400]] });
+  const w = map.ways({ x: 0, y: 0 }, { x: [[400, 400]] }).x;
+  assert.deepEqual(w.steps.map((s) => s.text), ["Head east on A St", "Turn left onto B St"]);
+  assert.equal(w.metres, 400);
+  // Hopping across C St and back onto A St is still one street.
+  const hop = new Streets(); hop.add({ n: ["", "A St", "C St"], e: [[1, 0, 0, 200, 0], [2, 200, 0, 0, 20], [1, 200, 20, 200, 0]] });
+  assert.deepEqual(hop.ways({ x: 0, y: 0 }, { x: [[400, 20]] }).x.steps, [{ text: "Head east on A St", metres: 210 }]);
+});

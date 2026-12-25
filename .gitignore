@@ -7,3 +7,4 @@ tsconfig.tsbuildinfo
 AGENTS.md
 .DS_Store
 *.log
+.vercel
