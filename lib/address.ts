@@ -1,4 +1,5 @@
 // Chicago street addresses, looked up on the device in a file of the city's own house numbers.
+import { forgive, slips } from "./search";
 /** A place to go to or from: a station's id, or "x,y,label" for an address (metres east and north of the Loop). */
 export type PlaceId = string;
 export type Address = { id: PlaceId; label: string; x: number; y: number };
@@ -32,15 +33,19 @@ function along(s: Street, n: number): [number, number] | null {
 }
 
 export function findAddresses(streets: Street[], query: string, most = 6): Address[] {
-  const m = /^\s*(\d{1,5})\s+(.*)$/.exec(query.toLowerCase().split(",")[0].replace(/[#.]/g, " ").replace(/\b(apt|unit|suite|ste|fl|floor)\b.*$/, "").replace(/\bchicago\b(\s+(il|illinois))?(\s+\d{5})?.*$/, (s) => (/^chicago (ave|avenue)/.test(s) ? s : "")));
+  const m = /^\s*(\d{1,5})\s+(.*)$/.exec(query.toLowerCase().split(",")[0].replace(/[’‘`]/g, "'").replace(/[#.]/g, " ").replace(/\b(apt|unit|suite|ste|fl|floor)\b.*$/, "").replace(/\bchicago\b(\s+(il|illinois))?(\s+\d{5})?.*$/, (s) => (/^chicago (ave|avenue)/.test(s) ? s : "")));
   if (!m) return [];
   const n = +m[1], typed = m[2].split(/[^a-z0-9']+/).filter(Boolean), hits: { score: number; a: Address }[] = [];
   if (!n || !typed.length) return [];
   const types = new Set(Object.values(SHORT)), bare = typed.filter((w, k) => !k || !types.has(SHORT[w] ?? w));
-  const search = (typed: string[]) => { for (const s of streets) {
+  const search = (typed: string[], loose = false) => { for (const s of streets) {
     let score = 0;
     const ok = typed.every((w, k) => {
       const whole = s.words.some((t) => t === w || t === SHORT[w]); if (whole) { score += 2; return true; }
+      if (loose && !types.has(SHORT[w] ?? w)) { // a spelling mistake in the street's name
+        const most = forgive(w), n = Math.min(...s.words.map((t) => (t.length < 4 ? 99 : slips(w, t, most) + Number(w[0] !== t[0]) / 2)));
+        if (n <= most) { score -= n; return true; }
+      }
       return (k === typed.length - 1 || w.length > 2 || /^[^nsew]$/.test(w)) && s.words.some((t) => t.startsWith(w)); // the last word may be half typed
     });
     if (!ok) continue;
@@ -50,6 +55,8 @@ export function findAddresses(streets: Street[], query: string, most = 6): Addre
   } };
   search(typed);
   if (!hits.length && bare.length < typed.length) search(bare); // "Broadway St" is just Broadway, and Ridge is a Boulevard
+  if (!hits.length) search(typed, true);
+  if (!hits.length && bare.length < typed.length) search(bare, true);
   return hits.sort((p, q) => q.score - p.score || Math.hypot(p.a.x, p.a.y) - Math.hypot(q.a.x, q.a.y)).slice(0, most).map((h) => h.a);
 }
 

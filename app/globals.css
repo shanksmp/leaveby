@@ -132,6 +132,7 @@ h2 { font-size: 25px; line-height: 1.05; font-weight: 700; text-wrap: balance; }
   .leave strong { font-size: 84px; } .leave { font-size: 30px; margin: 2px 0 8px; } .leave .now { font-size: 58px; }
   .start .leave { font-size: 38px; } .start .leave br { display: none; }
   .note { bottom: auto; top: 68px; }
-  .app .maplibregl-ctrl-bottom-right { bottom: var(--sheet, 240px); }
+  .app .maplibregl-ctrl-bottom-right { bottom: var(--sheet, 240px); left: 0; right: auto; } /* the left side, clear of the map buttons */
+  .app .maplibregl-ctrl-attrib { max-width: calc(100vw - 112px); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

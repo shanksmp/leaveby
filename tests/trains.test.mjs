@@ -390,3 +390,13 @@ test("a train is not drawn at a stop it hasn't reached, nor sent on when its rep
   const c = at("Clark/Lake"), held = motion.placeReport(net, report(c, p.stops[c].s, 30));
   assert.ok(motion.courseAt(held, held.arrives + 180e3) - p.stops[c].s < 400);
 });
+
+const { findStations } = await import("../lib/search.ts");
+test("stations and streets are found however they're spelled", async () => {
+  const first = (q) => findStations(net, q).found[0]?.name, close = (q) => findStations(net, q).close;
+  for (const [q, name] of Object.entries({ Ohare: "O'Hare", "o’hare": "O'Hare", "o hare airport": "O'Hare", "china town": "Cermak-Chinatown", clarklake: "Clark/Lake", "95th station": "95th/Dan Ryan" })) { assert.equal(first(q), name, q); assert.ok(!close(q), q); }
+  for (const [q, name] of Object.entries({ Ohaer: "O'Hare", Adisson: "Addison", Fulerton: "Fullerton", Rosevelt: "Roosevelt", washinton: "Washington", "merchandice mart": "Merchandise Mart" })) { assert.equal(first(q), name, q); assert.ok(close(q), q); }
+  for (const q of ["xyzzy", "44th", "Navy Pier"]) assert.equal(first(q), undefined, q); // no wild guesses, and never a different number
+  const streets = readStreets(JSON.parse(await readFile(new URL("../public/addresses.json", import.meta.url), "utf8"))), at = (q) => findAddresses(streets, q)[0]?.label;
+  assert.equal(at("1060 w adison st"), "1060 W Addison St"); assert.equal(at("111 s michagan"), "111 S Michigan Ave"); assert.equal(at("500 n xyzzy st"), undefined);
+});
