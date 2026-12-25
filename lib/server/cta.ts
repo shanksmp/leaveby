@@ -7,7 +7,8 @@ import { network } from "./network";
 import type { Arrival, LineId, TrainReport, TrainSource } from "../types";
 
 const BASE = "https://lapi.transitchicago.com/api/1.0/";
-const DAILY_LIMIT = 100_000, STOP_AT = 95_000;
+// A host may run more than one copy of the server and each keeps its own count, so stop well short of the limit.
+const DAILY_LIMIT = 100_000, STOP_AT = 45_000;
 
 const used = { day: "", calls: 0 };
 async function call(path: string, params: Record<string, string>) {

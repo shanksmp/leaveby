@@ -50,7 +50,7 @@ stations aren't used for changes. CTA describes the affected stretch only in pro
 | Screens | `components/` |
 
 One answer is shared by every visitor for about 20 seconds. Train positions use roughly 4,800 of CTA's 100,000 daily calls; station
-boards add more only for stations people are looking at. The limiter in `cta.ts` stops at 95,000 calls, but counts per server: on a host that runs
+boards add more only for stations people are looking at. The limiter in `cta.ts` stops at 45,000 calls, but counts per server: on a host that runs
 several copies at once, move that count and the shared answers into shared storage before a public launch.
 
 Room is left for rider reports, alerts and reliability history (all would hang off the same snapshot), but none is built.

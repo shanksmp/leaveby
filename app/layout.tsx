@@ -9,6 +9,7 @@ const text = Instrument_Sans({ subsets: ["latin"], variable: "--text" });
 export const metadata: Metadata = {
   title: "Leaveby: when to leave for the 'L'",
   description: "A live 3D map of Chicago's 'L' that tells you when to leave for your train. Independent, not affiliated with CTA.",
+  robots: { index: false, follow: false }, // a test version for invited people: remove this line to be found in search
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#e6eaea" };
 

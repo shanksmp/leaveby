@@ -1,12 +1,25 @@
 import type { NextConfig } from "next";
 
+// What the page may load: itself, and map tiles and lettering from OpenFreeMap. Next puts small scripts in the page, hence 'unsafe-inline'.
+const policy = [
+  "default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+  "connect-src 'self' https://tiles.openfreemap.org", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+const live = process.env.NODE_ENV === "production"; // development tools need more freedom
+
 const config: NextConfig = {
   poweredByHeader: false,
   async headers() {
     // Both change only when the app is rebuilt, so let browsers and the CDN keep them for a day.
-    return ["/network.json", "/maplibre/:file*"].map((source) => ({
+    const kept = ["/network.json", "/maplibre/:file*"].map((source) => ({
       source, headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
     }));
+    return [...kept, { source: "/:path*", headers: [
+      ...(live ? [{ key: "Content-Security-Policy", value: policy }] : []),
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+    ] }];
   },
 };
 export default config;
