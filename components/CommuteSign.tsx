@@ -18,7 +18,9 @@ export default function CommuteSign({ net, from, to, going, result, problem, ale
   const go = result?.kind === "go" ? result : null, a = go?.option.arrival;
   const calm = go?.level === "ok";
   // "Running normally" is a promise, so it needs both the trains and CTA's alerts to agree.
-  const status = !calm ? go?.status : checked === "yes" ? "Running normally." : checked === "failed" ? "Trains look on time, but CTA's alerts can't be checked right now." : "Trains look on time.";
+  // A timetable time is a plan, not a sighting.
+  const planned = calm && a?.scheduled;
+  const status = !calm ? go?.status : planned ? "Timetable time. This train isn't being tracked yet." : checked === "yes" ? "Running normally." : checked === "failed" ? "Trains look on time, but CTA's alerts can't be checked right now." : "Trains look on time.";
   const trouble = alerts.trouble.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} />);
   return (
     <section className="sign" aria-label="Your commute" style={{ "--line": a ? LINES[a.line].color : "#4a5d67" } as React.CSSProperties}>
@@ -36,7 +38,7 @@ export default function CommuteSign({ net, from, to, going, result, problem, ale
             <span><b>{lineName(a.line)}</b> to {a.dest}</span><time>{clock(a.at)}</time>
           </button>
           {trouble}
-          {!(calm && trouble.length) && <p className={`status ${go.level}`}>{status}</p>}
+          {(!calm || planned || !trouble.length) && <p className={`status ${planned ? "" : go.level}`}>{status}</p>}
           {changes(net, go.option.route).map((c) => <p key={c.text} className="change">{c.text}.</p>)}
           {around.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} lead="Going around: " />)}
           {alerts.elevators.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} />)}
