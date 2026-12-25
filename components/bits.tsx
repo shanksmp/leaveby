@@ -1,5 +1,7 @@
 import { LINES, lineName } from "@/lib/lines";
 import type { LineId } from "@/lib/types";
+import { clockFull } from "@/lib/chicago";
+import { CAUSES, type Cause } from "@/lib/fresh";
 import { answersNow, CTA_HOURS, CTA_PHONE } from "@/lib/contact";
 
 export function LineTag({ line, short }: { line: LineId; short?: boolean }) {
@@ -21,6 +23,21 @@ const PATHS = {
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>;
+}
+
+/** Times we can no longer vouch for. */
+export function OldTimes({ why, asOf }: { why: Cause; asOf: number }) {
+  return <p className="old" role="status"><b>{CAUSES[why].title}.</b> These times are from {clockFull(asOf)} and may have changed.</p>;
+}
+/** We don't know, which is not the same as no trains. The headline is the caller's: CAUSES[why].title. */
+export function NoTimes({ why, asOf, now, holidays }: { why: Cause; asOf: number | null; now: number; holidays: Record<string, number> }) {
+  return (
+    <>
+      <p className="change">{CAUSES[why].detail} This doesn&apos;t mean there are no trains.</p>
+      <p className="more">{asOf !== null && <>Last updated at {clockFull(asOf)}. </>}We&apos;ll keep trying.</p>
+      <AskCta now={now} holidays={holidays} />
+    </>
+  );
 }
 
 /** Where to ask when we can't tell. Only offers a call when somebody is there to answer. */

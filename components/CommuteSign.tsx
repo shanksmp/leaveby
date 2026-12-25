@@ -8,10 +8,11 @@ import { doorAt, placeAt, type Plan } from "@/lib/start";
 import type { Places } from "@/lib/trip";
 import type { Relevant } from "@/lib/alerts";
 import { AlertRow } from "./Alerts";
-import { AskCta, Icon } from "./bits";
+import { CAUSES, type Cause } from "@/lib/fresh";
+import { AskCta, Icon, NoTimes, OldTimes } from "./bits";
 
-export default function CommuteSign({ net, now, from, to, walk, places, result, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk, off, other, onSwitch }: {
-  net: Network; now: number; /** The start station, once we know it. */ from: string | null; to: string; /** Minutes on foot, or null when starting at the station. */ walk: number | null; places: Places; result: Answer | null; problem: string | null;
+export default function CommuteSign({ net, now, from, to, walk, places, result, asOf, old, lost, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk, off, other, onSwitch }: {
+  net: Network; now: number; /** The start station, once we know it. */ from: string | null; to: string; /** Minutes on foot, or null when starting at the station. */ walk: number | null; places: Places; result: Answer | null; /** When these times were good, and what went wrong if that is too long ago to stay quiet about. */ asOf: number | null; old: Cause | null; /** Why we have no times at all. */ lost: Cause | null; problem: string | null;
   /** CTA alerts that touch this trip, and whether we managed to ask. */
   alerts: Relevant; /** Trouble this answer steers around. */ around: Alert[]; checked: "yes" | "waiting" | "failed";
   onFlip(): void; onEdit(): void; onEnd(): void; onSave(as: "home" | "work"): void; onRide(run: string): void; onAlerts(): void; /** Null when there is no way to show. */ onWalk: (() => void) | null; /** For an address: where to get off, the walk from there, and when you'd be at the door. */ off: { station: string; walk: number | null; door: number } | null;
@@ -44,7 +45,8 @@ export default function CommuteSign({ net, now, from, to, walk, places, result, 
             <span><b>{lineName(a.line)}</b> to {a.dest}</span><time>{clock(a.at)}</time>
           </button>
           {trouble}
-          {(!calm || planned || !trouble.length) && <p className={`status ${planned ? "" : go.level}`}>{status}</p>}
+          {old && asOf !== null && <OldTimes why={old} asOf={asOf} />}
+          {(!calm || planned || !trouble.length) && !(old && calm && !planned) && <p className={`status ${planned ? "" : go.level}`}>{status}</p>}
           {changes(net, go.option.route, go.option.links).map((c) => <p key={c.text} className="change">{c.text}{c.link ? <>, <b>{clock(c.link.at)}</b>{c.link.scheduled && " by the timetable"}</> : null}.</p>)}
           {off && <p className="change">Get off at {name(off.station)}, then walk {off.walk} min.</p>}
           {around.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} lead="Going around: " />)}
@@ -54,7 +56,13 @@ export default function CommuteSign({ net, now, from, to, walk, places, result, 
           </p>
         </>
       ) : (
-        result?.kind === "none" && result.unsure && !problem ? (
+        lost && !problem ? (
+          <>
+            <p className="leave unsure">{CAUSES[lost].title}</p>
+            <NoTimes why={lost} asOf={asOf} now={now} holidays={net.holidays} />
+            {trouble}
+          </>
+        ) : result?.kind === "none" && result.unsure && !problem ? (
           <>
             <p className="leave unsure">Can&apos;t confirm a train yet</p>
             <p className="change">{result.reason}</p>

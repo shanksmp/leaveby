@@ -34,7 +34,7 @@ export function findStations(net: Network, query: string): { found: Network["sta
   });
   const exact = (words: string[]) => {
     const joined = words.join("");
-    return all.filter((a) => (words.every((w) => [...a.words, ...a.branch].some((t) => t.startsWith(w))) && (!a.branch.length || words.some((w) => a.words.some((t) => t.startsWith(w))))) || (joined.length > 2 && a.joined.startsWith(joined)) || (joined.length > 4 && a.joined.includes(joined)))
+    return all.filter((a) => (words.every((w) => [...a.words, ...a.branch].some((t) => t.startsWith(w))) && (!words.length || !a.branch.length || words.some((w) => a.words.some((t) => t.startsWith(w))))) || (joined.length > 2 && a.joined.startsWith(joined)) || (joined.length > 4 && a.joined.includes(joined)))
       .map((a) => ({ a, late: Number(!a.name.startsWith(words[0] ?? "") && !a.joined.startsWith(joined)) })).sort((p, q) => p.late - q.late).map(({ a }) => a.s);
   };
   const core = typed.filter((w) => !FILLER.has(w));

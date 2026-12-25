@@ -6,13 +6,15 @@ import type { Busy } from "@/lib/busy";
 import type { Station } from "@/lib/network";
 import type { Alert, Arrival, LineId, StationArrivals, TrainReport } from "@/lib/types";
 import { AlertRow } from "./Alerts";
-import { AskCta, Icon, LineDots } from "./bits";
+import { blind, CAUSES, type Feed } from "@/lib/fresh";
+import { AskCta, NoTimes, OldTimes, Icon, LineDots } from "./bits";
 
 const due = (at: number, now: number) => { const m = Math.round((at - now) / 60e3); return m < 1 ? "Due" : `${m} min`; };
 
-export function StationBoard({ station, data, problem, now, holidays, alerts, busy, onClose, onRide, onAlerts }: {
-  station: Station; data: StationArrivals | null; problem: string | null; now: number; holidays: Record<string, number>; alerts: Alert[]; busy: Busy | null; onClose(): void; onRide(id: string): void; onAlerts(): void;
+export function StationBoard({ station, feed, now, holidays, alerts, busy, onClose, onRide, onAlerts }: {
+  station: Station; feed: Feed & { old: boolean }; now: number; holidays: Record<string, number>; alerts: Alert[]; busy: Busy | null; onClose(): void; onRide(id: string): void; onAlerts(): void;
 }) {
+  const { data, asOf, old } = feed;
   const groups = new Map<string, { line: LineId; dest: string; list: Arrival[] }>();
   for (const a of data?.arrivals ?? []) {
     if (a.at < now - 20e3) continue;
@@ -20,6 +22,7 @@ export function StationBoard({ station, data, problem, now, holidays, alerts, bu
     if (!groups.has(k)) groups.set(k, { line: a.line, dest: a.dest, list: [] });
     groups.get(k)!.list.push(a);
   }
+  const lost = blind(feed, !groups.size);
   return (
     <section className="panel board" aria-label={`Next trains at ${fullName(station)}`}>
       <div className="panel-head">
@@ -33,8 +36,8 @@ export function StationBoard({ station, data, problem, now, holidays, alerts, bu
           <p><b>{busy.label}</b><small>{busy.detail}</small></p>
         </div>
       )}
-      {!data && <p className="empty">{problem ?? "Loading the next trains…"}</p>}
-      {data && !groups.size && <><p className="empty">CTA isn&apos;t listing any trains here right now. We&apos;ll keep checking.</p><AskCta now={now} holidays={holidays} /></>}
+      {lost ? <div className="empty"><b>{CAUSES[lost].title}</b><NoTimes why={lost} asOf={asOf} now={now} holidays={holidays} /></div> : !data ? <p className="empty">Loading the next trains…</p> : old && asOf !== null && <OldTimes why={feed.failed ?? "cta"} asOf={asOf} />}
+      {!lost && data && !groups.size && <><p className="empty">CTA isn&apos;t listing any trains here right now. We&apos;ll keep checking.</p><AskCta now={now} holidays={holidays} /></>}
       <ul>
         {[...groups.values()].map((g) => (
           <li key={g.line + g.dest}>

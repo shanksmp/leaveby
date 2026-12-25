@@ -64,6 +64,8 @@ h2 { font-size: 25px; line-height: 1.05; font-weight: 700; text-wrap: balance; }
 .change { margin-top: 4px; }
 .more { margin-top: 4px; color: #b9c8ce; font-size: 14px; }
 .sign .unsure { font-size: 30px; line-height: 1.1; margin-top: 10px; }
+.old { margin: 8px 0; padding: 8px 12px; border-radius: 10px; background: #ffe9a8; color: #3b2c00; font-size: 14px; line-height: 1.35; }
+.board .more { color: var(--ink-2); }
 .ask { margin-top: 12px; } .ask a { display: inline-block; padding: 10px 16px; margin-bottom: 6px; border-radius: 10px; background: #0b6fa4; color: #fff; font-weight: 600; text-decoration: none; } .ask small { display: block; font-size: 13px; line-height: 1.4; } .sign .ask small { color: #b9c8ce; }
 .waiting { padding: 18px 0 6px; font-size: 17px; }
 .start { --line: var(--star); padding-top: 16px; }

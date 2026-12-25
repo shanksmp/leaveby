@@ -483,3 +483,34 @@ test("CTA's phone is offered only when a person answers", () => {
   const at = (d, h, m = 0) => answersNow(fromChicago(2027, 1, d, h, m), net.holidays);
   assert.ok(at(13, 7) && at(13, 17, 29)); assert.ok(!at(13, 6, 59) && !at(13, 17, 30) && !at(16, 12) && !at(17, 12) && !at(1, 12));
 });
+
+const { received, missed, usable, blind, NOTHING, OLD, EXPIRED } = await import("../lib/fresh.ts");
+test("losing contact never looks like an empty timetable", () => {
+  const T = RUSH, d = (age, arrivals = [{}]) => ({ mode: "live", at: T, age, stale: false, station: "x", arrivals });
+  assert.equal(blind(usable(NOTHING, T), true), null); // still asking
+  assert.equal(blind(usable(missed(NOTHING, "offline"), T), true), "offline"); // never had any
+  let f = received(NOTHING, d(20e3), T); assert.equal(f.asOf, T - 20e3); assert.equal(usable(f, T).old, false);
+  assert.equal(blind(usable(received(NOTHING, d(0, []), T), T), true), null); // fresh and truly empty
+  assert.ok(usable(received(NOTHING, d(undefined), T), T).data); // an answer from before ages were sent
+  assert.ok(usable(missed(f, "offline"), T).old && usable(missed(f, "offline"), T).data); // offline: warn at once, but keep the times for now
+  f = missed(f, "cta"); const at = (ms) => usable(f, T - 20e3 + ms);
+  assert.ok(at(OLD - 1).data && !at(OLD - 1).old && blind(at(OLD - 1), false) === null); // one missed update is nothing
+  assert.ok(at(OLD).data && at(OLD).old); assert.equal(blind(at(OLD), false), null); assert.equal(blind(at(OLD), true), "cta"); // old list run dry
+  assert.equal(at(EXPIRED).data, null); assert.equal(blind(at(EXPIRED), true), "cta"); assert.equal(at(EXPIRED).asOf, T - 20e3);
+  const back = received(f, d(0), T + EXPIRED); assert.ok(usable(back, T + EXPIRED).data && !back.failed); // and recovers
+  assert.equal(received(back, d(60e3), T + EXPIRED).asOf, back.asOf); // a late, older answer doesn't replace a newer one
+  const frozen = received(NOTHING, d(EXPIRED - 5e3), T); for (const s of [0, 4e3, 6e3, 60e3]) assert.match(blind(usable(frozen, T + s), true), /^cta$/); // no "loading" in between
+  assert.match(blind(usable(received(NOTHING, d(EXPIRED), T), T), true), /^cta$/); // our server is fine but CTA isn't
+});
+const { CAUSES } = await import("../lib/fresh.ts");
+test("no departures, no answer from CTA, and no connection all read differently", () => {
+  const seen = Object.values(CAUSES).flatMap((c) => [c.title, c.detail]); assert.equal(new Set(seen).size, 6);
+  for (const s of seen) assert.doesNotMatch(s, /no (trains|departures)|isn't listing/i);
+});
+
+const { LINES } = await import("../lib/lines.ts");
+test("before anything is typed, every station is on the list, and each can be found by its own name", () => {
+  for (const q of ["", " "]) assert.equal(new Set(findStations(net, q).found).size, net.stations.length);
+  for (const s of net.stations) assert.ok(findStations(net, s.name).found.includes(s), fullName(s));
+  for (const l of new Set(net.stations.flatMap((s) => s.lines))) { const name = LINES[l].name, on = net.stations.filter((s) => s.lines.includes(l)); for (const s of on) assert.ok(findStations(net, `${name} Line`).found.includes(s), `${name}: ${fullName(s)}`); }
+});

@@ -43,7 +43,7 @@ export type Arrival = {
   delayed: boolean;
 };
 
-export type StationArrivals = { mode: Mode; at: number; stale: boolean; station: string; arrivals: Arrival[] };
+export type StationArrivals = { mode: Mode; at: number; /** Milliseconds since CTA gave us this, when it was sent. */ age: number; stale: boolean; station: string; arrivals: Arrival[] };
 
 /** trouble: may affect your ride. notice: good to know. elevator: step-free access at a station. */
 export type AlertKind = "trouble" | "notice" | "elevator";
@@ -54,5 +54,5 @@ export type AlertList = { at: number; stale: boolean; alerts: Alert[] };
 export interface TrainSource {
   mode: Mode;
   trains(): Promise<Omit<Snapshot, "mode" | "stale">>;
-  arrivals(station: string): Promise<Omit<StationArrivals, "mode" | "stale">>;
+  arrivals(station: string): Promise<Omit<StationArrivals, "mode" | "stale" | "age">>;
 }
