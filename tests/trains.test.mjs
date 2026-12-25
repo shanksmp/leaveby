@@ -374,3 +374,19 @@ test("the walk at the far end counts when choosing where to get off", () => {
   assert.equal(choose([near, far], null), far); assert.equal(planKey(far), "s>far"); assert.equal(doorAt(far), RUSH + 33 * 60e3);
   assert.equal(choose([plan("far", 20, 20), plan("near", 3, 22)], null).end.station, "near");
 });
+
+const motion = await import("../lib/motion.ts"), { trackPoint } = await import("../lib/network.ts");
+test("a train is not drawn at a stop it hasn't reached, nor sent on when its reports stop", () => {
+  const p = net.patterns.find((q) => q.line === "Blue" && q.dest === "O'Hare"), at = (n) => p.stops.findIndex((s) => net.stations[s.station].name === n), T = RUSH;
+  const report = (k, s, secs, when = T) => { const o = trackPoint(p, s, {}), [lng, lat] = toLngLat(o.x, o.y); return { run: "1", line: "Blue", dest: p.dest, destStation: null, nextStop: p.stops[k].stop, nextStation: net.stations[p.stops[k].station].id, at: when, arrives: when + secs * 1e3, lat, lng, delayed: false }; };
+  // CTA often puts a train that has just left one stop at the next, three minutes early.
+  const k = at("Jefferson Park") + 1, from = p.stops[k - 1].s, to = p.stops[k].s, early = motion.placeReport(net, report(k, to, 180));
+  assert.ok(early.vague && early.s0 < (from + to) / 2, `${Math.round(early.s0 - from)} m on`);
+  assert.ok(!motion.placeReport(net, report(k, to, 20)).vague); // really arriving
+  const real = motion.placeReport(net, report(k, from + 900, 120)); assert.ok(!real.vague);
+  assert.equal(motion.better(real, early), real); // a real position is worth more
+  const before = motion.placeReport(net, report(k - 1, from, 10)); assert.equal(motion.better(before, early).s0, from);
+  // Held at Clark/Lake with no news for three minutes: still there or barely out, not two stations on.
+  const c = at("Clark/Lake"), held = motion.placeReport(net, report(c, p.stops[c].s, 30));
+  assert.ok(motion.courseAt(held, held.arrives + 180e3) - p.stops[c].s < 400);
+});

@@ -1,7 +1,7 @@
 import { AttributionControl, LngLat, Map as MapView, Marker, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { toLngLat } from "../geo";
-import { courseAt, placeReport, type Course, middle, queues, trainLength } from "../motion";
+import { better, courseAt, placeReport, type Course, middle, queues, trainLength } from "../motion";
 import { projectOnTrack, type Network, type TrackPoint } from "../network";
 import type { Snapshot, TrainReport } from "../types";
 import { CityLight, type Fx } from "./city-layer";
@@ -128,8 +128,9 @@ export class TransitMap {
     if (Math.abs(this.clockSkew) < 30e3) this.clockSkew = 0; // shared answers are a few seconds old; that is not a wrong clock
     const now = this.time();
     for (const r of s.trains) {
-      const id = trainId(r), have = this.trains.get(id), course = placeReport(this.net, r, have?.pattern);
-      if (!course) continue;
+      const id = trainId(r), have = this.trains.get(id), found = placeReport(this.net, r, have?.pattern);
+      if (!found) continue;
+      const course = have ? better(have.course, found) : found;
       const goal = courseAt(course, now);
       if (!have) {
         this.trains.set(id, { id, report: r, course, pattern: course.pattern, line: r.line, s: goal, goal, v: 0, alpha: first ? 1 : 0, selected: id === this.followId, seen: now });

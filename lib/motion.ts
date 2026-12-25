@@ -18,8 +18,11 @@ export function stationToStation(u: number) {
 /** Already rolling, braking into the station. */
 const rollingIn = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : 1 - Math.pow(1 - u, 1.45));
 
+const GUESS = 40e3; // ms
+
 /** What we believe a train is doing, from its last report. */
-export type Course = { pattern: Pattern; next: number; s0: number; t0: number; arrives: number; fromStation: boolean };
+export type Course = { pattern: Pattern; next: number; s0: number; t0: number; arrives: number; fromStation: boolean;
+  /** Only the next stop is known, not the position: worth less than an earlier report for the same stretch. */ vague: boolean };
 
 export function courseAt(c: Course, now: number): number {
   const { pattern: p } = c, target = p.stops[c.next].s;
@@ -27,8 +30,9 @@ export function courseAt(c: Course, now: number): number {
     const u = (now - c.t0) / Math.max(1, c.arrives - c.t0);
     return c.s0 + (target - c.s0) * (c.fromStation ? stationToStation(u) : rollingIn(u));
   }
-  // Past its last known stop: carry on at timetable pace, but do not guess more than a few minutes ahead.
-  let t = Math.min(now - c.arrives, 240e3) / 1000, k = c.next;
+  // Past its last known stop: allow for a report that is a little late, no more. CTA reports a moving train at least once a minute,
+  // so one we hear nothing new about is most likely still standing there.
+  let t = Math.min(now - c.arrives, GUESS) / 1000, k = c.next;
   while (k < p.stops.length - 1) {
     if (t <= DWELL) return p.stops[k].s;
     t -= DWELL;
@@ -37,6 +41,15 @@ export function courseAt(c: Course, now: number): number {
     t -= ride; k++;
   }
   return p.stops[k].s;
+}
+
+/** Which report to go by. One that only names the next stop adds nothing on the same stretch, and on a new stretch means the train has just set off. */
+export function better(have: Course, now: Course): Course {
+  if (!now.vague || have.pattern !== now.pattern) return now;
+  if (have.next === now.next) return have;
+  if (have.next !== now.next - 1) return now;
+  const stops = now.pattern.stops, leg = Math.max(20, stops[now.next].leg - DWELL) * 1000;
+  return { ...now, s0: stops[have.next].s, arrives: Math.max(now.arrives, now.t0 + leg), fromStation: true };
 }
 
 /** Finds which track, direction and distance a report belongs to. Null if it cannot be placed safely. */
@@ -51,7 +64,7 @@ export function placeReport(net: Network, r: TrainReport, current?: Pattern): Co
       if (st.stop !== r.nextStop && st.station !== next) continue;
       const from = k ? p.stops[k - 1].s : 0;
       // CTA often names the next stop a little before the train has left the last one, so look back past it.
-      const { s, off } = projectOnTrack(p, x, y, Math.max(0, from - 700), st.s);
+      const found = projectOnTrack(p, x, y, Math.max(0, from - 700), st.s), off = found.off; let s = found.s;
       let score = off;
       if (st.stop !== r.nextStop) score += 400; // right station, other platform
       if (r.destStation && !p.stops.some((q, i) => i >= k && net.stations[q.station].id === r.destStation)) score += 300;
@@ -60,7 +73,12 @@ export function placeReport(net: Network, r: TrainReport, current?: Pattern): Co
       if (p === current) score -= 15;
       if (score < bestScore) {
         bestScore = score;
-        best = { pattern: p, next: k, s0: s, t0: r.at, arrives: Math.max(r.arrives, r.at + 4000), fromStation: Math.abs(s - from) < 40 };
+        // As a train leaves a station, CTA often gives it the position of the next one, minutes before it gets there. Go by the time left instead.
+        const left = (r.arrives - r.at) / 1000, early = k > 0 && st.s - s < 40 && left > 45;
+        if (early) s = st.s - (st.s - from) * Math.min(1, left / Math.max(30, st.leg - DWELL));
+        // Predictions come in whole minutes and lean early, so don't let a train outrun its timetable either.
+        const ride = k ? ((st.s - Math.max(from, s)) / Math.max(1, st.s - from)) * Math.max(20, st.leg - DWELL) * 1000 : 0;
+        best = { pattern: p, next: k, s0: s, t0: r.at, arrives: Math.max(r.arrives, r.at + ride, r.at + 4000), fromStation: Math.abs(s - from) < 40, vague: early };
       }
     }
   }
