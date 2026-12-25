@@ -1,0 +1,96 @@
+import { type Network, type Pattern, projectOnTrack } from "./network";
+import { toModel } from "./geo";
+import { LINES } from "./lines";
+import type { TrainReport } from "./types";
+
+export const CAR = 14.8; // metres from one car to the next
+export const DWELL = 20; // seconds with doors open
+
+/** Leave a station, cruise, brake into the next one. Takes and returns 0..1. */
+export function stationToStation(u: number) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const r = 0.22, v = 1 / (1 - r); // share of the time spent speeding up and slowing down
+  if (u < r) return (v * u * u) / (2 * r);
+  if (u > 1 - r) return 1 - (v * (1 - u) * (1 - u)) / (2 * r);
+  return v * (u - r / 2);
+}
+/** Already rolling, braking into the station. */
+const rollingIn = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : 1 - Math.pow(1 - u, 1.45));
+
+/** What we believe a train is doing, from its last report. */
+export type Course = { pattern: Pattern; next: number; s0: number; t0: number; arrives: number; fromStation: boolean };
+
+export function courseAt(c: Course, now: number): number {
+  const { pattern: p } = c, target = p.stops[c.next].s;
+  if (now < c.arrives) {
+    const u = (now - c.t0) / Math.max(1, c.arrives - c.t0);
+    return c.s0 + (target - c.s0) * (c.fromStation ? stationToStation(u) : rollingIn(u));
+  }
+  // Past its last known stop: carry on at timetable pace, but do not guess more than a few minutes ahead.
+  let t = Math.min(now - c.arrives, 240e3) / 1000, k = c.next;
+  while (k < p.stops.length - 1) {
+    if (t <= DWELL) return p.stops[k].s;
+    t -= DWELL;
+    const ride = Math.max(20, p.stops[k + 1].leg - DWELL);
+    if (t < ride) return p.stops[k].s + (p.stops[k + 1].s - p.stops[k].s) * stationToStation(t / ride);
+    t -= ride; k++;
+  }
+  return p.stops[k].s;
+}
+
+/** Finds which track, direction and distance a report belongs to. Null if it cannot be placed safely. */
+export function placeReport(net: Network, r: TrainReport, current?: Pattern): Course | null {
+  const [x, y] = toModel(r.lng, r.lat);
+  const next = net.byId.get(r.nextStation);
+  let best: Course | null = null, bestScore = Infinity;
+  for (const p of net.patterns) {
+    if (p.line !== r.line) continue;
+    for (let k = 0; k < p.stops.length; k++) {
+      const st = p.stops[k];
+      if (st.stop !== r.nextStop && st.station !== next) continue;
+      const from = k ? p.stops[k - 1].s : 0;
+      // CTA often names the next stop a little before the train has left the last one, so look back past it.
+      const { s, off } = projectOnTrack(p, x, y, Math.max(0, from - 700), st.s);
+      let score = off;
+      if (st.stop !== r.nextStop) score += 400; // right station, other platform
+      if (r.destStation && !p.stops.some((q, i) => i >= k && net.stations[q.station].id === r.destStation)) score += 300;
+      if (r.dest !== "Loop" && p.dest !== r.dest) score += 20;
+      if (r.dest === "Loop" && k > p.loop + 2) score += 300;
+      if (p === current) score -= 15;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { pattern: p, next: k, s0: s, t0: r.at, arrives: Math.max(r.arrives, r.at + 4000), fromStation: Math.abs(s - from) < 40 };
+      }
+    }
+  }
+  return bestScore < 900 ? best : null;
+}
+
+type Placed = { pattern: Pattern; s: number };
+const SPACE = 12; // metres kept clear between two trains
+export const trainLength = (p: Pattern) => LINES[p.line].cars * CAR;
+/** Where the middle of a train is drawn: the whole train stays on the line, even at its ends. */
+export const middle = (t: Placed) => { const half = trainLength(t.pattern) / 2; return Math.max(half, Math.min(t.pattern.len - half, t.s)); };
+
+/**
+ * Pairs of trains one behind the other on the same track, with the free metres between them (negative: overlapping).
+ * Several lines share tracks and every position is an estimate, so without this trains could run through each other.
+ */
+export function queues<T extends Placed>(trains: T[]): { behind: T; ahead: T; room: number }[] {
+  const found: { behind: T; ahead: T; room: number }[] = [];
+  const at = trains.map((t) => { const p = t.pattern, s = middle(t), i = Math.min(p.n - 2, Math.floor(s / p.step)), u = s / p.step - i;
+    return { s, i, x: p.x[i] + (p.x[i + 1] - p.x[i]) * u, y: p.y[i] + (p.y[i + 1] - p.y[i]) * u }; });
+  for (let i = 0; i < trains.length; i++) for (let j = i + 1; j < trains.length; j++) {
+    const a = at[i], b = at[j], p = trains[i].pattern, q = trains[j].pattern;
+    if (Math.abs(a.x - b.x) > 260 || Math.abs(a.y - b.y) > 260 || p.under[a.i] !== q.under[b.i]) continue;
+    const on = projectOnTrack(p, b.x, b.y, Math.max(0, a.s - 260), Math.min(p.len, a.s + 260));
+    if (on.off > 6) continue;
+    const k = Math.min(p.n - 2, Math.floor(on.s / p.step));
+    if ((p.x[k + 1] - p.x[k]) * (q.x[b.i + 1] - q.x[b.i]) + (p.y[k + 1] - p.y[k]) * (q.y[b.i + 1] - q.y[b.i]) <= 0) continue; // coming the other way
+    if ((p.line === "Red") !== (q.line === "Red") && p.wide[k] > 0.5) continue; // four tracks: Red has its own pair
+    const gap = on.s - a.s, room = Math.abs(gap) - (trainLength(p) + trainLength(q)) / 2 - SPACE;
+    found.push(gap >= 0 ? { behind: trains[i], ahead: trains[j], room } : { behind: trains[j], ahead: trains[i], room });
+  }
+  return found;
+}

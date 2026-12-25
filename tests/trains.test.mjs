@@ -1,0 +1,261 @@
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import "./hooks.mjs";
+const { network } = await import("../lib/server/network.ts");
+const { sampleSource } = await import("../lib/server/sample.ts");
+const { ctaSource } = await import("../lib/server/cta.ts");
+const { placeReport, courseAt, queues } = await import("../lib/motion.ts");
+const { projectOnTrack } = await import("../lib/network.ts");
+const { findRoutes, answer, changes } = await import("../lib/plan.ts");
+const { fromChicago, parseCta, chicago } = await import("../lib/chicago.ts");
+const { toModel, toLngLat } = await import("../lib/geo.ts");
+
+const { shared } = await import("../lib/server/shared.ts");
+const { usuallyBusy } = await import("../lib/busy.ts");
+
+const net = network();
+const id = (name, line) => net.stations.find((s) => s.name === name && s.lines.includes(line)).id;
+const idx = (name, line) => net.byId.get(id(name, line));
+const at = (ms) => mock.timers.enable({ apis: ["Date"], now: ms });
+const RUSH = fromChicago(2027, 1, 13, 8, 0), NIGHT = fromChicago(2027, 1, 13, 3, 0);
+
+test("Chicago clock, including daylight saving", () => {
+  assert.equal(new Date(fromChicago(2027, 1, 13, 8)).toISOString(), "2027-01-13T14:00:00.000Z");
+  assert.equal(new Date(fromChicago(2027, 7, 1, 8)).toISOString(), "2027-07-01T13:00:00.000Z");
+  assert.equal(parseCta("2027-01-13T08:00:00"), RUSH);
+  assert.equal(parseCta("20270113 08:00:00"), RUSH);
+  assert.equal(chicago(RUSH).hour, 8);
+});
+
+test("coordinates survive a round trip", () => {
+  const [x, y] = toModel(-87.9, 41.98), [lng, lat] = toLngLat(x, y);
+  assert.ok(Math.abs(lng + 87.9) < 1e-9 && Math.abs(lat - 41.98) < 1e-9);
+});
+
+test("tracks have no jumps or sharp kinks", () => {
+  for (const p of net.patterns) {
+    let worst = 0, bend = 0;
+    for (let i = 2; i < p.n; i++) {
+      worst = Math.max(worst, Math.hypot(p.x[i] - p.x[i - 1], p.y[i] - p.y[i - 1]));
+      const a = Math.atan2(p.y[i] - p.y[i - 1], p.x[i] - p.x[i - 1]) - Math.atan2(p.y[i - 1] - p.y[i - 2], p.x[i - 1] - p.x[i - 2]);
+      bend = Math.max(bend, Math.abs(Math.atan2(Math.sin(a), Math.cos(a))));
+    }
+    assert.ok(worst < 14, `${p.line} ${p.dest}: step ${worst}`);
+    assert.ok(bend < 0.75, `${p.line} ${p.dest}: bend ${bend}`);
+    for (let k = 1; k < p.stops.length; k++) assert.ok(p.stops[k].s > p.stops[k - 1].s);
+  }
+});
+
+test("every reported train is placed on its own line, going the right way", async (t) => {
+  for (const when of [RUSH, NIGHT, fromChicago(2027, 1, 16, 14), fromChicago(2026, 12, 25, 10)]) {
+    at(when);
+    const { trains } = await sampleSource.trains();
+    t.diagnostic(`${new Date(when).toISOString()}: ${trains.length} trains`);
+    assert.ok(trains.length >= 8);
+    for (const r of trains) {
+      const c = placeReport(net, r);
+      assert.ok(c, `${r.line} ${r.run} not placed`);
+      assert.equal(c.pattern.line, r.line);
+      const [x, y] = toModel(r.lng, r.lat);
+      assert.ok(projectOnTrack(c.pattern, x, y, 0, c.pattern.len).off < 5);
+      assert.equal(net.stations[c.pattern.stops[c.next].station].id, r.nextStation);
+      let last = -1; // moves forwards only
+      for (let s = 0; s < 400; s += 5) { const d = courseAt(c, when + s * 1000); assert.ok(d >= last - 1e-6); last = d; }
+    }
+    mock.timers.reset();
+  }
+});
+
+test("run numbers are unique enough to follow a train", async (t) => {
+  at(RUSH);
+  const { trains } = await sampleSource.trains(), ids = trains.map((r) => `${r.line}-${r.run}`);
+  t.diagnostic(`${ids.length - new Set(ids).size} clashes in ${ids.length}`);
+  assert.equal(new Set(ids).size, ids.length);
+  mock.timers.reset();
+});
+
+test("routes make sense", (t) => {
+  const show = (r) => `${r.legs.map((l) => `${l.pattern.line}→${net.stations[l.pattern.stops[l.to].station].name}`).join(" ")} ${Math.round(r.total / 60)} min`;
+  const best = (a, b, when = RUSH) => { const r = findRoutes(net, a, b, when); t.diagnostic(`${net.stations[a].name} to ${net.stations[b].name}: ${r.map(show).join(" | ")}`); return r[0]; };
+  assert.equal(best(idx("Kimball", "Brn"), idx("Merchandise Mart", "Brn")).legs.length, 1);
+  assert.equal(best(idx("Fullerton", "Red"), idx("Belmont", "Red")).legs[0].ride < 400, true);
+  assert.equal(best(idx("O'Hare", "Blue"), idx("Midway", "Org")).legs.length, 2);
+  assert.ok(best(idx("Davis", "P"), idx("Roosevelt", "Red"), fromChicago(2027, 1, 13, 13)).legs.length >= 2); // no express at midday
+  assert.ok(best(idx("Cottage Grove", "G"), idx("Ashland/63rd", "G")));
+  assert.ok(best(idx("Dempster-Skokie", "Y"), idx("54th/Cermak", "Pink")));
+});
+
+test("every pair of stations gets an answer at rush hour", () => {
+  for (let a = 0; a < net.stations.length; a += 7) for (let b = 0; b < net.stations.length; b += 5) if (a !== b) assert.ok(findRoutes(net, a, b, RUSH).length, `${net.stations[a].name}-${net.stations[b].name}`);
+});
+
+test("the commute answer picks a train you can reach and warns about gaps", async (t) => {
+  at(RUSH);
+  const home = id("Western", "Brn"), routes = findRoutes(net, net.byId.get(home), idx("Merchandise Mart", "Brn"), RUSH);
+  const { arrivals } = await sampleSource.arrivals(home);
+  const a = answer(net, routes, arrivals, 6, RUSH);
+  t.diagnostic(JSON.stringify({ leaveIn: a.leaveIn, line: a.option.arrival.line, dest: a.option.arrival.dest, status: a.status, every: a.every, later: a.later.length }));
+  assert.equal(a.kind, "go");
+  assert.ok(a.option.arrival.at - RUSH >= 6 * 60e3 - 20e3);
+  assert.equal(a.option.arrival.dest, "Loop");
+  const base = { ...a.option.arrival, delayed: false }, mk = (...mins) => mins.map((m) => ({ ...base, at: RUSH + m * 60e3 }));
+  assert.equal(answer(net, routes, mk(3, 9, 15), 6, RUSH).status, "Running normally");
+  assert.match(answer(net, routes, mk(9, 40), 6, RUSH).status, /next is 31 min later/);
+  assert.match(answer(net, routes, mk(25, 30), 6, RUSH).status, /no train for the next 25 min/);
+  assert.equal(answer(net, routes, mk(3), 6, RUSH).kind, "none");
+  mock.timers.reset();
+});
+
+test("live answers are read the way the documentation describes them", async () => {
+  process.env.CTA_TRAIN_API_KEY = "test-key";
+  let asked = "";
+  mock.method(globalThis, "fetch", async (u) => {
+    asked = String(u);
+    return Response.json({ ctatt: { tmst: "2027-01-13T08:00:10", errCd: "0", errNm: null, route: [
+      { "@name": "red", train: [
+        { rn: "801", destSt: "30173", destNm: "Howard", trDr: "1", nextStaId: "41220", nextStpId: "30234", nextStaNm: "Fullerton", prdt: "2027-01-13T08:00:00", arrT: "2027-01-13T08:01:30", isApp: "0", isDly: "0", flags: null, lat: "41.91", lon: "-87.65", heading: "350" },
+        { rn: "802", destNm: "Howard", nextStaId: "41220", nextStpId: "30234", prdt: "2027-01-13T08:00:00", arrT: "2027-01-13T08:01:30", lat: "", lon: "" }] },
+      { "@name": "y", train: { rn: "590", destNm: "Skokie", nextStaId: "40140", nextStpId: "30026", prdt: "2027-01-13T08:00:00", arrT: "2027-01-13T08:02:00", isDly: "1", lat: "42.02", lon: "-87.70" } },
+      { "@name": "pink" }] } });
+  });
+  const { trains } = await ctaSource.trains();
+  assert.match(asked, /ttpositions\.aspx\?rt=red,blue,brn,g,org,p,pink,y&outputType=JSON&key=test-key/);
+  assert.deepEqual(trains.map((x) => [x.line, x.run, x.delayed]), [["Red", "801", false], ["Y", "590", true]]);
+  assert.equal(trains[0].at, RUSH);
+  assert.equal(trains[0].destStation, id("Howard", "Red")); // CTA sends a platform number, not a station
+  const c = placeReport(net, trains[0]);
+  assert.equal(c.pattern.dest, "Howard");
+  mock.restoreAll(); delete process.env.CTA_TRAIN_API_KEY;
+});
+
+test("a direct train beats an earlier one with a pointless change", () => {
+  const a = idx("Merchandise Mart", "Brn"), b = idx("Western", "Brn"), routes = findRoutes(net, a, b, RUSH);
+  const at = (line, dest, stop, min) => ({ run: line + min, line, dest, destStation: null, stop, at: RUSH + min * 60e3, scheduled: false, delayed: false });
+  const r = answer(net, routes, [at("P", "Linden", 30090, 5), at("Brn", "Kimball", 30090, 9), at("Brn", "Kimball", 30090, 16)], 4, RUSH);
+  assert.equal(r.option.arrival.line, "Brn");
+  assert.equal(r.option.route.legs.length, 1);
+  assert.equal(r.leaveIn, 3); // 9 minutes, less a 4 minute walk and 2 to spare
+  const tight = answer(net, routes, [at("Brn", "Kimball", 30090, 5)], 4, RUSH);
+  assert.equal(tight.leaveIn, 0); // no time to spare, but still catchable: "Leave now"
+});
+
+test("CTA alerts are sorted by what they mean for a trip", async () => {
+  const { loadAlerts } = await import("../lib/server/alerts.ts");
+  const { tripAlerts, stationAlerts } = await import("../lib/alerts.ts");
+  at(RUSH);
+  const R = (...l) => l.map((ServiceId) => ({ ServiceType: "R", ServiceId })), T = (...s) => s.map((ServiceId) => ({ ServiceType: "T", ServiceId }));
+  const raw = (AlertId, Headline, EventStart, Service, more = {}) => ({ AlertId, Headline, ShortDescription: "Text &amp; more", Impact: "Special Note", MajorAlert: "0", EventStart, EventEnd: null, ImpactedService: { Service }, ...more });
+  const howard = id("Howard", "Red"), kimball = id("Kimball", "Brn"), mart = id("Merchandise Mart", "Brn");
+  const reply = (body) => mock.method(globalThis, "fetch", async () => Response.json({ CTAAlerts: { ErrorCode: "0", ErrorMessage: null, ...body } }));
+  reply({ Alert: [
+    raw("1", "State/Lake Elevated Station Temporary Closure", "2026-01-05", R("Brn", "G")),
+    raw("2", "Yellow Line Experiencing Delays", "2027-01-13T07:43:00", [...T(howard), ...R("Y")]),
+    raw("3", "Elevator at Kimball Temporarily Out-of-Service", "2027-01-12T06:55:00", [...T(kimball), ...R("Brn")], { Impact: "Elevator Status" }),
+    raw("4", "Something nobody has seen before", "2027-01-13T07:00:00", R("Brn")[0]),
+    raw("5", "Brown Line Delays", "2027-01-14T04:00:00", R("Brn")),
+    raw("6", "Brown Line Delays", "2027-01-10", R("Brn"), { EventEnd: "2027-01-11" }),
+    raw("8", "Trains Suspended Systemwide", "2027-01-13T07:50:00", { ServiceType: "X", ServiceId: "Rail", ServiceName: "All Train Routes" }),
+    raw("7", "Merchandise Mart Station Closed", "2026-12-01", [...T(mart), ...R("Brn")]),
+  ] });
+  const { alerts } = await loadAlerts();
+  assert.deepEqual(Object.fromEntries(alerts.map((a) => [a.id, a.kind])), { 1: "notice", 2: "trouble", 3: "elevator", 4: "trouble", 7: "notice", 8: "trouble" }); // 5 has not begun, 6 is over
+  assert.ok(alerts.every((a) => a.text === "Text & more"));
+  const ids = (x) => x.map((a) => a.id).sort();
+  const brown = tripAlerts(net, findRoutes(net, net.byId.get(kimball), net.byId.get(mart), RUSH)[0], alerts);
+  assert.deepEqual([ids(brown.trouble), ids(brown.elevators)], [["4", "7", "8"], ["3"]]);
+  const red = tripAlerts(net, findRoutes(net, net.byId.get(howard), idx("Belmont", "Red"), RUSH)[0], alerts);
+  assert.deepEqual([ids(red.trouble), ids(red.elevators)], [["8"], []]); // a Yellow Line delay is not a Red Line rider's problem
+  assert.deepEqual(ids(stationAlerts(net.stations[net.byId.get(howard)], alerts)), ["2", "8"]);
+  for (const ErrorCode of ["25", "50"]) {
+    mock.restoreAll(); reply({ ErrorCode, Alert: undefined });
+    assert.deepEqual((await loadAlerts()).alerts, []);
+  }
+  mock.restoreAll(); reply({ ErrorCode: "106" });
+  await assert.rejects(loadAlerts());
+  mock.restoreAll(); mock.timers.reset();
+});
+
+test("the planner steers around trouble, but never into silence", async (t) => {
+  const { toAvoid, dodged, tripAlerts } = await import("../lib/alerts.ts");
+  const mk = (title, lines, stations = [], text = "", kind = "trouble") => ({ id: title, title, text, kind, since: null, lines, stations });
+  const plan = (a, b, alerts) => { const avoid = toAvoid(net, alerts); return { avoid, r: findRoutes(net, a, b, RUSH, avoid) }; };
+  const uses = (r) => r.legs.map((l) => l.pattern.line);
+  const at = (r) => r.legs.slice(1).map((l) => net.stations[l.pattern.stops[l.from].station].name);
+
+  // Fullerton to Roosevelt: Red is direct; without it, Brown or Purple and a change.
+  const a = idx("Fullerton", "Red"), b = idx("Roosevelt", "Red"), usual = findRoutes(net, a, b, RUSH)[0];
+  assert.deepEqual(uses(usual), ["Red"]);
+  const stop = [mk("Red Line Service Suspended", ["Red"])], out = plan(a, b, stop);
+  t.diagnostic(`Red suspended: ${uses(out.r[0])} via ${at(out.r[0])}`);
+  assert.ok(!uses(out.r[0]).includes("Red"));
+  assert.deepEqual(dodged(net, usual, out.r[0], stop, out.avoid), stop);
+  assert.ok(out.r.some((r) => uses(r)[0] === "Red"), "the troubled train stays as a last resort");
+  assert.ok(out.r[0].total < 3600, "marking down never leaks into the times we show");
+
+  // The trains listed after it mustn't be on the line we just avoided.
+  const train = (r, min) => { const p = r.legs[0].pattern; return { run: p.line + min, line: p.line, dest: p.dest, destStation: null, stop: p.stops[r.legs[0].from].stop, at: RUSH + min * 60e3, scheduled: false, delayed: false }; };
+  const go = answer(net, out.r, [train(usual, 4), train(out.r[0], 6), train(usual, 8), train(out.r[0], 14)], 2, RUSH);
+  assert.notEqual(go.option.arrival.line, "Red");
+  assert.ok(go.later.length && go.later.every((o) => o.arrival.line !== "Red"));
+
+  // Only one line serves the trip: same answer, warned about, nothing claimed to be avoided.
+  const only = plan(idx("Kimball", "Brn"), idx("Western", "Brn"), [mk("Brown Line Service Suspended", ["Brn"])]);
+  assert.deepEqual(uses(only.r[0]), ["Brn"]);
+  assert.equal(tripAlerts(net, only.r[0], [mk("Brown Line Service Suspended", ["Brn"])]).trouble.length, 1);
+
+  // A closed station is no place to change, but closing one entrance is not closing the station.
+  const c = idx("Western", "Org"), d = idx("Logan Square", "Blue"), via = at(findRoutes(net, c, d, RUSH)[0])[0];
+  const st = net.stations.find((s) => s.name === via), shut = [mk(`${via} Station Closed`, st.lines, [st.id], "", "notice")];
+  const alt = at(plan(c, d, shut).r[0]); t.diagnostic(`${via} closed: change at ${alt}`);
+  assert.ok(!alt.includes(via));
+  assert.equal(toAvoid(net, [mk(`${via} Entrance Closed`, st.lines, [st.id], "", "notice")]).closed.size, 0);
+
+  // Suspended earlier, now recovering, counts as a delay; unknown news and elevators change nothing.
+  assert.equal(toAvoid(net, [mk("Red Line Residual Delays", ["Red"], [], "Trains were suspended earlier; service has resumed.")]).lines.get("Red"), 300);
+  assert.equal(toAvoid(net, [mk("Something new", ["Red"]), mk("Elevator closed", ["Red"], [st.id], "", "elevator")]).lines.size, 0);
+  const began = performance.now(); for (let i = 0; i < 20; i++) plan(c, d, stop); t.diagnostic(`planning takes ${((performance.now() - began) / 20).toFixed(1)} ms`);
+});
+
+test("trains sharing a track are told apart from trains passing each other", () => {
+  const g = net.patterns.find((p) => p.line === "G" && p.stops.some((q) => q.station === idx("Clark/Lake", "G")));
+  const s = g.stops.find((q) => q.station === idx("Clark/Lake", "G")).s, i = Math.round(s / g.step);
+  const near = net.patterns.filter((p) => p.line !== "G").map((p) => ({ pattern: p, ...projectOnTrack(p, g.x[i], g.y[i], 0, p.len) })).filter((q) => q.off < 6 && !q.pattern.under[Math.round(q.s / q.pattern.step)]);
+  const heading = (p, d) => { const k = Math.min(p.n - 2, Math.round(d / p.step)); return Math.atan2(p.y[k + 1] - p.y[k], p.x[k + 1] - p.x[k]); };
+  const same = near.filter((q) => Math.cos(heading(q.pattern, q.s) - heading(g, s)) > 0), other = near.filter((q) => Math.cos(heading(q.pattern, q.s) - heading(g, s)) < 0);
+  assert.ok(same.length && other.length);
+  const me = { pattern: g, s: s - 40 };
+  for (const q of same) { const [r] = queues([me, q]); assert.equal(r?.ahead, q); assert.ok(r.room < 0); assert.equal(queues([q, me])[0].ahead, q); }
+  for (const q of other) assert.equal(queues([me, q]).length, 0);
+});
+
+test("usual busyness follows the kind of day and never invents a number", () => {
+  const s = id("Clark/Lake", "Blue"), sunday = fromChicago(2027, 1, 17, 12), holiday = Object.keys(net.holidays).find((d) => net.holidays[d] === 0);
+  assert.equal(usuallyBusy(s, RUSH, net.holidays).label, "Usually very busy on weekdays");
+  assert.match(usuallyBusy(s, sunday, net.holidays).label, /Sundays and holidays$/);
+  assert.match(usuallyBusy(s, fromChicago(+holiday.slice(0, 4), +holiday.slice(4, 6), +holiday.slice(6), 12), net.holidays).label, /Sundays and holidays$/);
+  assert.equal(usuallyBusy("nowhere", RUSH, net.holidays), null);
+  const some = net.stations.map((q) => usuallyBusy(q.id, RUSH, net.holidays)).filter(Boolean);
+  assert.ok(some.length > 135);
+  assert.equal(new Set(some.map((b) => b.level)).size, 4);
+});
+
+test("a slow or broken feed neither keeps people waiting nor gets hammered", async () => {
+  let calls = 0, mode = "ok", now = 1e12; const clock = mock.method(Date, "now", () => now), quiet = mock.method(console, "error", () => {});
+  const get = shared(20e3, 180e3, async () => { calls++; if (mode === "bad") throw new Error("down"); if (mode === "hang") await new Promise((r) => setTimeout(r, 2500)); return { at: Date.now(), n: calls }; });
+  try {
+    mode = "bad";
+    for (let i = 0; i < 50; i++) await assert.rejects(get("x"));
+    assert.equal(calls, 1); // fifty visitors, one call
+    now += 6e3; mode = "ok";
+    assert.equal((await Promise.all(Array.from({ length: 50 }, () => get("x"))))[49].n, 2);
+    now += 25e3; mode = "bad";
+    assert.deepEqual([(await get("x")).n, (await get("x")).n, calls], [2, 2, 3]);
+    now += 25e3; mode = "hang";
+    const t = performance.now(), old = await get("x");
+    assert.ok(old.stale && old.n === 2 && performance.now() - t < 2000);
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal((await get("x")).n, 4); // the slow answer arrived meanwhile
+    now += 400e3; mode = "bad";
+    await assert.rejects(get("x")); // too old to show
+  } finally { clock.mock.restore(); quiet.mock.restore(); }
+});

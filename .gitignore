@@ -1,0 +1,9 @@
+node_modules
+.next
+.env*.local
+public/maplibre
+tsconfig.tsbuildinfo
+.claude
+AGENTS.md
+.DS_Store
+*.log

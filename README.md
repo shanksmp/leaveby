@@ -1,0 +1,82 @@
+# Leaveby
+
+A 3D map of Chicago's 'L' that tells you when to leave. It shows live trains when a CTA key is set, and clearly labelled **sample trains** when it isn't.
+"Leaveby" is a working name; it has not been checked against trademarks or web addresses.
+
+## Open it
+
+You need Node 24 or newer. In Terminal, inside this folder:
+
+    npm install        (first time only)
+    npm run build      (first time, and after any change)
+    npm start
+
+Then open http://localhost:3210. Press Ctrl-C in Terminal to stop it. While changing code, use `npm run dev` instead.
+
+## Switch from sample to live trains
+
+1. Read CTA's developer terms: https://www.transitchicago.com/developers/terms/
+2. Fill in the form at https://www.transitchicago.com/developers/traintrackerapply/ (name, address, email, phone, a line about the project). The key is free.
+3. Copy `.env.example` to a new file called `.env.local` and paste the key after `CTA_TRAIN_API_KEY=`.
+4. Stop and start the app. The yellow "Sample trains" label turns into "Live".
+
+Keep the key private: it stays on the server and is never sent to the browser. The live connection was checked against CTA's own
+Train Tracker pages on 24 Dec 2026 (all eight lines, Clark/Lake and Fullerton boards).
+
+There is no crowding in CTA's train feeds (checked 24 Dec 2026), so the app
+shows how busy a station *usually* is instead (`lib/busy.ts`): a year of entry counts from the City of Chicago data portal, saved in
+`lib/busy.json`. Refresh it now and then with `node scripts/build-busy.mjs`. It counts people entering, not people changing trains.
+
+Service alerts come from CTA's separate Customer Alerts feed, which needs no key. They are fetched at most once a minute and shared by
+everyone. "Running normally" needs both the train times and the alerts to look clear; if the alerts can't be reached, the app says so.
+CTA's severity numbers don't separate delays from station news, so `lib/server/alerts.ts` sorts alerts by wording and start time.
+
+"Leave in" allows for the walk plus 2 spare minutes (`SPARE` in `lib/plan.ts`), because trains sometimes come earlier than predicted. A train
+you can only just reach is still offered, as "Leave now".
+
+Routes steer around trouble (`toAvoid` in `lib/alerts.ts`): a delayed line counts as 5 minutes worse, a suspended one as 40, and closed
+stations aren't used for changes. CTA describes the affected stretch only in prose, so lines are marked down rather than ruled out.
+
+## How it fits together
+
+| Part | Where |
+| --- | --- |
+| The one switch between sample and live | `lib/server/source.ts` (`sample.ts`, `cta.ts` behind the `TrainSource` interface in `lib/types.ts`) |
+| Answers for the browser | `app/api/trains`, `app/api/arrivals` |
+| Keeping trains on the rails between updates | `lib/motion.ts`, `lib/map/transit-map.ts` |
+| Drawing tracks, stations, trains | `lib/map/rail-layer.ts` |
+| Shadows, reflections, fog and other light on the city | `lib/map/city-layer.ts`, `lib/map/light.ts`, `lib/map/textures.ts` |
+| "Leave in 4 min" | `lib/plan.ts` |
+| Screens | `components/` |
+
+One answer is shared by every visitor for about 20 seconds. Train positions use roughly 4,800 of CTA's 100,000 daily calls; station
+boards add more only for stations people are looking at. The limiter in `cta.ts` stops at 95,000 calls, but counts per server: on a host that runs
+several copies at once, move that count and the shared answers into shared storage before a public launch.
+
+Room is left for rider reports, alerts and reliability history (all would hang off the same snapshot), but none is built.
+
+## Checks
+
+    npm test                                         logic, planning, placement on the tracks
+    npm run typecheck
+    node scripts/measure.mjs desktop --only=speed    real frame rate and load time (also: phone, phone-slow)
+    node scripts/measure.mjs phone --only=motion     do trains ever jump or go backwards?
+
+The light effects read shapes from inside MapLibre, which can move in a new version. If that happens the plain map shows
+instead and the browser console says "effects off", so look for that after updating `maplibre-gl`. Slow devices step the effects down by themselves.
+
+## Refreshing the timetable
+
+The sample trains and station list come from CTA's timetable valid 11 Dec 2026 to 28 Feb 2027. To refresh: download and unzip
+https://www.transitchicago.com/downloads/sch_data/google_transit.zip, export `railway=subway|light_rail` ways for Chicago from
+https://overpass-turbo.eu with `out tags geom` as JSON, then run
+`node scripts/build-network.mjs <unzipped folder> <rail.json>` and `node scripts/check-tracks.mjs <rail.json>`.
+
+## Credits and rules
+
+- Data provided by Chicago Transit Authority, under its developer licence. Not affiliated with or endorsed by CTA. Don't add CTA logos or
+  maps, or put "CTA", "Train Tracker" or "official" at the start of the name. CTA's terms don't mention ads: ask before running any.
+- Station entry counts: Chicago Transit Authority, through the City of Chicago data portal.
+- Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. The on-screen credit must stay. Track positions in `public/network.json`
+  are adjusted using OpenStreetMap, so that file is shared under the ODbL.
+- Fonts: Big Shoulders and Instrument Sans (SIL Open Font License).

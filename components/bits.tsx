@@ -1,0 +1,21 @@
+import { LINES, lineName } from "@/lib/lines";
+import type { LineId } from "@/lib/types";
+
+export function LineTag({ line, short }: { line: LineId; short?: boolean }) {
+  return <span className="tag" style={{ background: LINES[line].color, color: LINES[line].ink }}>{short ? LINES[line].name : lineName(line)}</span>;
+}
+export function LineDots({ lines }: { lines: LineId[] }) {
+  return (
+    <span className="dots" role="img" aria-label={lines.map((l) => LINES[l].name).join(", ")}>
+      {lines.map((l) => <i key={l} style={{ background: LINES[l].color }} />)}
+    </span>
+  );
+}
+const PATHS = {
+  close: "M5 5l10 10M15 5L5 15", swap: "M6 4v11M6 4L3 7M6 4l3 3M14 16V5M14 16l-3-3M14 16l3-3", plus: "M10 4v12M4 10h12", minus: "M4 10h12",
+  left: "M4 4v5h5M4.500 9a6.500 6.500 0 1 1 1 6", right: "M16 4v5h-5M15.500 9a6.500 6.500 0 1 0-1 6",
+  search: "M9 14.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM13 13l4 4", home: "M3.500 9.500L10 4l6.500 5.500M5.500 8.500V16h9V8.500", edit: "M4 16l1-4 8.500-8.500 3 3L8 15z",
+};
+export function Icon({ name }: { name: keyof typeof PATHS }) {
+  return <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={PATHS[name]} /></svg>;
+}

@@ -1,0 +1,23 @@
+import type { Metadata, Viewport } from "next";
+import { Big_Shoulders, Instrument_Sans } from "next/font/google";
+import { preconnect, preload } from "react-dom";
+import "./globals.css";
+
+const display = Big_Shoulders({ subsets: ["latin"], weight: ["700", "800"], variable: "--display" });
+const text = Instrument_Sans({ subsets: ["latin"], variable: "--text" });
+
+export const metadata: Metadata = {
+  title: "Leaveby: when to leave for the 'L'",
+  description: "A live 3D map of Chicago's 'L' that tells you when to leave for your train. Independent, not affiliated with CTA.",
+};
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#e6eaea" };
+
+export default function Layout({ children }: { children: React.ReactNode }) {
+  preload("/network.json", { as: "fetch", crossOrigin: "anonymous" });
+  preconnect("https://tiles.openfreemap.org", { crossOrigin: "anonymous" });
+  return (
+    <html lang="en" className={`${display.variable} ${text.variable}`}>
+      <body>{children}</body>
+    </html>
+  );
+}

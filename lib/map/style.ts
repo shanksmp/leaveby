@@ -1,0 +1,82 @@
+import type { StyleSpecification } from "maplibre-gl";
+
+// The city as an architect's plaster model: pale, quiet and unlabelled, so the only strong
+// colours on screen are the eight lines.
+export const PAPER = "#e6eaea";
+const WATER = "#a9c7d1", PARK = "#cfdccd", STREET = "#f8faf9", INK = "#1b2b33";
+const FONT = ["Noto Sans Regular"], BOLD = ["Noto Sans Bold"];
+
+export function mapStyle(): StyleSpecification {
+  const width = (z10: number, z14: number, z18: number) =>
+    ["interpolate", ["exponential", 1.6], ["zoom"], 10, z10, 14, z14, 18, z18] as never;
+  return {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sources: {
+      city: {
+        type: "vector", url: "https://tiles.openfreemap.org/planet",
+        attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://openmaptiles.org">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      },
+      stations: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+    },
+    light: { anchor: "map", position: [1.4, 215, 38], color: "#ffffff", intensity: 0.22 },
+    sky: {
+      "sky-color": "#9fc0cf", "horizon-color": "#eef3f2", "fog-color": "#e3eaea",
+      "sky-horizon-blend": 0.7, "horizon-fog-blend": 0.8, "fog-ground-blend": 0.72,
+    },
+    layers: [
+      { id: "land", type: "background", paint: { "background-color": PAPER } },
+      {
+        id: "green", type: "fill", source: "city", "source-layer": "landcover",
+        filter: ["in", ["get", "class"], ["literal", ["grass", "wood"]]], paint: { "fill-color": PARK, "fill-antialias": false },
+      },
+      { id: "park", type: "fill", source: "city", "source-layer": "park", paint: { "fill-color": PARK, "fill-antialias": false } },
+      { id: "water", type: "fill", source: "city", "source-layer": "water", paint: { "fill-color": WATER } },
+      {
+        id: "street-small", type: "line", source: "city", "source-layer": "transportation", minzoom: 12.5,
+        filter: ["in", ["get", "class"], ["literal", ["minor", "tertiary"]]],
+        paint: { "line-color": STREET, "line-width": width(0.2, 1.4, 16) },
+      },
+      {
+        id: "street-main", type: "line", source: "city", "source-layer": "transportation",
+        filter: ["in", ["get", "class"], ["literal", ["secondary", "primary", "trunk"]]],
+        layout: { "line-join": "round" }, paint: { "line-color": STREET, "line-width": width(0.7, 3, 26) },
+      },
+      {
+        id: "highway", type: "line", source: "city", "source-layer": "transportation",
+        filter: ["==", ["get", "class"], "motorway"],
+        layout: { "line-join": "round" }, paint: { "line-color": "#d3dadb", "line-width": width(1.4, 4.5, 30) },
+      },
+      {
+        id: "buildings", type: "fill-extrusion", source: "city", "source-layer": "building", minzoom: 13,
+        filter: ["!=", ["get", "hide_3d"], true],
+        paint: {
+          "fill-extrusion-color": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 5], 0, "#eceeed", 60, "#f4f5f3", 250, "#fdfcf8"],
+          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 5],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-ambient-occlusion-wall-intensity": 0.35, "fill-extrusion-ambient-occlusion-wall-radius": 6,
+          "fill-extrusion-opacity": 1,
+        },
+      },
+      {
+        id: "area-names", type: "symbol", source: "city", "source-layer": "place", maxzoom: 13.5,
+        filter: ["in", ["get", "class"], ["literal", ["suburb", "neighbourhood", "town", "city"]]],
+        layout: {
+          "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]], "text-font": FONT, "text-size": 11,
+          "text-max-width": 7, "symbol-sort-key": ["coalesce", ["get", "rank"], 99], "text-padding": 14,
+        },
+        paint: { "text-color": "#6d7f86", "text-halo-color": PAPER, "text-halo-width": 1.4 },
+      },
+      {
+        id: "station-names", type: "symbol", source: "stations", minzoom: 11.6,
+        layout: {
+          "text-field": ["get", "name"], "text-font": BOLD,
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11.6, 10.5, 15, 13, 17, 15],
+          "text-variable-anchor-offset": ["left", [1, 0], "right", [-1, 0], "top", [0, 0.9], "bottom", [0, -0.9]],
+          "text-max-width": 9, "symbol-sort-key": ["get", "rank"], "text-padding": 5,
+        },
+        paint: { "text-color": INK, "text-halo-color": "rgba(255,255,255,.94)", "text-halo-width": 1.8 },
+      },
+    ],
+  };
+}

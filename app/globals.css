@@ -1,0 +1,126 @@
+:root {
+  --ink: #13222a; --ink-2: #4b5e67; --paper: #fbfcfb; --rule: #d5dddd; --sky: #b3ddf2; --star: #c8102e; --amber: #ffc53d;
+  --gap: 16px; --r: 14px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: #e6eaea; color: var(--ink); font: 400 15px/1.4 var(--text), system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; text-align: inherit; touch-action: manipulation; }
+:focus-visible { outline: 3px solid #0b6fa4; outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+h1, h2, .leave, .train time, .mins b { font-family: var(--display), Impact, sans-serif; }
+
+.app { position: fixed; inset: 0; }
+/* Two classes, so the map library's own `position: relative` can never win and flatten it. */
+.app > .map { position: absolute; inset: 0; }
+.map canvas { outline-offset: -4px; }
+.no-map { position: absolute; inset: 30% 24px auto; text-align: center; color: var(--ink-2); }
+.maplibregl-ctrl-attrib { font: 11px/1.4 var(--text), sans-serif !important; }
+
+.top { position: absolute; left: calc(var(--gap) + env(safe-area-inset-left)); top: calc(var(--gap) + env(safe-area-inset-top)); display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.top > * { pointer-events: auto; }
+h1 { font-size: 30px; line-height: 1; font-weight: 800; }
+.source { padding: 7px 11px; border-radius: 8px; background: var(--paper); font-weight: 600; font-size: 13px; line-height: 1.2; }
+.source.sample { background: var(--amber); }
+.source.live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #12803c; margin-right: 7px; }
+
+.tools { position: absolute; right: calc(var(--gap) + env(safe-area-inset-right)); top: calc(var(--gap) + env(safe-area-inset-top)); display: grid; gap: 8px; }
+.tools button { width: 44px; height: 44px; display: grid; place-items: center; background: var(--paper); border-radius: 11px; }
+.tools button:hover, .round:hover { background: var(--sky); }
+.tools .word { font-weight: 700; font-size: 14px; }
+.zoom, .turn { display: grid; } .turn button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } .turn button:first-child { border-radius: 11px 11px 0 0; } .turn button:last-child { border-radius: 0 0 11px 11px; border-top: 1px solid var(--rule); }
+.maplibregl-canvas-container, .maplibregl-canvas { touch-action: none !important; } .zoom button:first-child { border-radius: 11px 11px 0 0; } .zoom button:last-child { border-radius: 0 0 11px 11px; border-top: 1px solid var(--rule); }
+
+.dock { position: absolute; left: calc(var(--gap) + env(safe-area-inset-left)); top: 66px; width: 356px; max-height: calc(100dvh - 82px); display: flex; flex-direction: column; gap: 10px; }
+.panel { background: var(--paper); border-radius: var(--r); padding: 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.panel-head { display: flex; align-items: center; gap: 10px; }
+.panel-head .round { margin: -6px -6px -6px auto; }
+h2 { font-size: 25px; line-height: 1.05; font-weight: 700; text-wrap: balance; }
+.round { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.primary { display: block; width: 100%; padding: 13px 16px; border-radius: 10px; background: var(--ink); color: #fff; font-weight: 650; text-align: center; }
+.primary:hover { background: #24404d; }
+.primary:disabled { opacity: .55; cursor: default; }
+.link { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.fine { font-size: 13px; color: var(--ink-2); }
+.about { display: grid; gap: 10px; }
+
+/* The commute answer, built like a platform sign: dark enamel with the line's colour along the top. */
+.sign { flex: none; background: var(--ink); color: #fff; border-radius: var(--r); border-top: 9px solid var(--line, var(--star)); padding: 12px 16px 16px; }
+.sign header { display: flex; align-items: center; margin: 0 -8px 0 0; }
+.sign header p { flex: 1; min-width: 0; font-size: 13px; line-height: 1.35; }
+.sign header b, .sign header span { display: block; } .sign header span { color: #b9c8ce; }
+.sign .round:hover { background: #2a414d; }
+.sign :focus-visible, .sign:focus-visible { outline-color: var(--sky); }
+.leave { font-size: 34px; line-height: 1; font-weight: 700; margin: 6px 0 10px; }
+.leave strong { font-size: 104px; line-height: .82; font-weight: 800; font-variant-numeric: tabular-nums; margin: 0 2px; }
+.leave .now { font-size: 68px; line-height: .95; margin: 0; }
+.train { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid #38505c; font-size: 16px; }
+.train time { font-size: 30px; line-height: 1; font-weight: 700; }
+.train:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.status { font-weight: 600; }
+.status.ok { color: #8fe0ae; }
+.status.warn { background: var(--amber); color: var(--ink); border-radius: 8px; padding: 8px 11px; margin: 2px 0 6px; }
+.change { margin-top: 4px; }
+.more { margin-top: 4px; color: #b9c8ce; font-size: 14px; }
+.waiting { padding: 18px 0 6px; font-size: 17px; }
+.start { --line: var(--star); padding-top: 16px; }
+.start .leave { font-size: 46px; line-height: .95; font-weight: 800; margin: 0 0 10px; }
+.start p + .primary { margin-top: 16px; }
+.start .primary { background: #fff; color: var(--ink); } .start .primary:hover { background: var(--sky); }
+
+.alert-row { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-radius: 8px; padding: 9px 11px; margin: 4px 0; font-size: 14px; line-height: 1.3; font-weight: 600; background: #e7eded; color: var(--ink); }
+.alert-row.trouble, .source.warn { background: var(--amber); }
+.sign .alert-row:not(.trouble) { background: #2a414d; color: #fff; }
+.alert-row small { flex: none; font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.alert-rows { margin-top: 10px; }
+.alerts h3 { font-size: 13px; font-weight: 650; color: var(--ink-2); margin: 16px 0 2px; }
+.alerts ul { list-style: none; padding: 0; } .alerts li { padding: 10px 0; border-top: 1px solid var(--rule); font-size: 14px; }
+.alerts li b { font-size: 15px; } .alerts .dots { margin-left: 4px; } .alerts a { color: inherit; font-size: 13px; text-underline-offset: 3px; display: inline-block; padding: 6px 0; }
+
+.dots { display: inline-flex; gap: 4px; flex: none; } .dots i { width: 11px; height: 11px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(19 34 42 / .18); }
+
+.board ul { list-style: none; padding: 0; margin: 10px 0; }
+.board li button { width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 0 10px 14px; position: relative; border-top: 1px solid var(--rule); }
+.busy { display: flex; align-items: center; gap: 11px; margin: 6px 0; } .busy b, .busy small { display: block; line-height: 1.35; } .busy b { font-weight: 600; } .busy small { color: var(--ink-2); font-size: 13px; }
+.bars { flex: none; display: flex; align-items: flex-end; gap: 3px; height: 20px; } .bars i { width: 5px; height: 8px; border-radius: 2px; background: #cfd9dc; } .bars i:nth-child(2) { height: 12px; } .bars i:nth-child(3) { height: 16px; } .bars i:nth-child(4) { height: 20px; } .bars .on { background: var(--ink); }
+.board li button::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 6px; border-radius: 3px; background: var(--line); }
+.board li button:hover { background: #eef4f5; }
+.board small { display: block; font-size: 13px; color: var(--ink-2); }
+.board .mins { text-align: right; flex: none; } .mins b { font-size: 25px; line-height: 1; font-weight: 700; }
+.empty { padding: 16px 0 6px; color: var(--ink-2); }
+
+.ride { border-top: 9px solid var(--line); flex: none; }
+.ride .next { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 6px; } .ride .next span { color: var(--ink-2); } .ride .next b { margin-left: auto; white-space: nowrap; }
+.ride .primary { margin-top: 12px; }
+
+.form { display: grid; gap: 12px; }
+.picker { position: relative; } .picker label { display: block; font-weight: 600; margin-bottom: 5px; }
+.picker-box { display: flex; align-items: center; gap: 8px; border: 1.5px solid #8b9ba2; border-radius: 10px; padding-right: 12px; background: #fff; }
+.picker-box:focus-within { border-color: #0b6fa4; box-shadow: 0 0 0 2px #0b6fa4; }
+.picker input { flex: 1; min-width: 0; border: 0; background: none; padding: 11px 12px; font-size: 16px; outline: none; }
+.picker input::placeholder { color: #5f7078; }
+.picker ul { list-style: none; padding: 4px; margin: 6px 0 0; max-height: 236px; overflow: auto; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.picker li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px; border-radius: 7px; cursor: pointer; }
+.picker li[aria-selected="true"], .picker li[role]:hover { background: #dcecf3; } .picker li.none { color: var(--ink-2); cursor: default; }
+.find .picker { margin-top: 12px; }
+.minutes { display: flex; align-items: center; gap: 4px; } .minutes span { flex: 1; } .minutes output { min-width: 58px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
+.minutes button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; background: #e7eded; } .minutes button:hover { background: var(--sky); }
+.problem { color: #a50d25; font-weight: 600; }
+
+.note { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: min(420px, calc(100vw - 32px)); background: var(--ink); color: #fff; padding: 11px 16px; border-radius: 10px; }
+.note:empty { display: none; }
+
+@media (max-width: 719px) {
+  :root { --gap: 12px; }
+  .dock { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 74dvh; gap: 0; }
+  .panel, .sign { border-radius: 16px 16px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  /* One thing at a time on a phone: a station or train replaces the commute sign. */
+  .app:not(.view-none) .sign { display: none; }
+  .zoom { display: none; }
+  .leave strong { font-size: 84px; } .leave { font-size: 30px; margin: 2px 0 8px; } .leave .now { font-size: 58px; }
+  .start .leave { font-size: 38px; } .start .leave br { display: none; }
+  .note { bottom: auto; top: 68px; }
+  .app .maplibregl-ctrl-bottom-right { bottom: var(--sheet, 240px); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

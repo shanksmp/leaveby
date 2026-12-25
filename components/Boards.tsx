@@ -1,0 +1,70 @@
+"use client";
+import { clock } from "@/lib/chicago";
+import { LINES, lineName } from "@/lib/lines";
+import type { Busy } from "@/lib/busy";
+import type { Station } from "@/lib/network";
+import type { Alert, Arrival, LineId, StationArrivals, TrainReport } from "@/lib/types";
+import { AlertRow } from "./Alerts";
+import { Icon, LineDots } from "./bits";
+
+const due = (at: number, now: number) => { const m = Math.round((at - now) / 60e3); return m < 1 ? "Due" : `${m} min`; };
+
+export function StationBoard({ station, data, problem, now, alerts, busy, onClose, onRide, onAlerts }: {
+  station: Station; data: StationArrivals | null; problem: string | null; now: number; alerts: Alert[]; busy: Busy | null; onClose(): void; onRide(id: string): void; onAlerts(): void;
+}) {
+  const groups = new Map<string, { line: LineId; dest: string; list: Arrival[] }>();
+  for (const a of data?.arrivals ?? []) {
+    if (a.at < now - 20e3) continue;
+    const k = `${a.line}|${a.dest}`;
+    if (!groups.has(k)) groups.set(k, { line: a.line, dest: a.dest, list: [] });
+    groups.get(k)!.list.push(a);
+  }
+  return (
+    <section className="panel board" aria-label={`Next trains at ${station.name}`}>
+      <div className="panel-head">
+        <h2>{station.name}</h2><LineDots lines={station.lines} />
+        <button className="round" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
+      </div>
+      {alerts.length > 0 && <div className="alert-rows">{alerts.map((a) => <AlertRow key={a.id} alert={a} onOpen={onAlerts} />)}</div>}
+      {busy && (
+        <div className="busy">
+          <span className="bars" aria-hidden="true">{[1, 2, 3, 4].map((n) => <i key={n} className={n <= busy.level ? "on" : ""} />)}</span>
+          <p><b>{busy.label}</b><small>{busy.detail}</small></p>
+        </div>
+      )}
+      {!data && <p className="empty">{problem ?? "Loading the next trains…"}</p>}
+      {data && !groups.size && <p className="empty">No trains due here in the next hour.</p>}
+      <ul>
+        {[...groups.values()].map((g) => (
+          <li key={g.line + g.dest}>
+            <button onClick={() => onRide(`${g.line}-${g.list[0].run}`)} style={{ "--line": LINES[g.line].color } as React.CSSProperties}>
+              <span className="to"><b>{g.dest}</b><small>{lineName(g.line)}{g.list[0].delayed ? ", running late" : g.list[0].scheduled ? ", timetable time" : ""}</small></span>
+              <span className="mins"><b>{due(g.list[0].at, now)}</b><small>{g.list.length > 1 ? `then ${g.list.slice(1, 3).map((a) => Math.max(1, Math.round((a.at - now) / 60e3))).join(", ")} min` : clock(g.list[0].at)}</small></span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="fine">{station.step ? (alerts.some((a) => a.kind === "elevator") ? "Step-free station, but see the elevator alert above." : "Step-free access.") : "No step-free access."} Tap a row to find that train.</p>
+    </section>
+  );
+}
+
+export function TrainCard({ train, next, now, onClose, onStation }: {
+  train: TrainReport; next: Station | undefined; now: number; onClose(): void; onStation(id: string): void;
+}) {
+  return (
+    <section className="panel ride" aria-label="Selected train" style={{ "--line": LINES[train.line].color } as React.CSSProperties}>
+      <div className="panel-head">
+        <h2>{lineName(train.line)} to {train.dest}</h2>
+        <button className="round" aria-label="Get off this train" onClick={onClose}><Icon name="close" /></button>
+      </div>
+      <p className="next">
+        <span>Next stop</span>
+        {next && <button className="link" onClick={() => onStation(next.id)}>{next.name}</button>}
+        <b>{train.arrives < now + 20e3 ? "Arriving" : due(train.arrives, now)}</b>
+      </p>
+      <p className="fine">Run {train.run}. {train.delayed ? "Reported running late. " : ""}Position is approximate.</p>
+      <p className="fine">Drag the map to look around the train.</p>
+    </section>
+  );
+}
