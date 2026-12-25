@@ -514,3 +514,24 @@ test("before anything is typed, every station is on the list, and each can be fo
   for (const s of net.stations) assert.ok(findStations(net, s.name).found.includes(s), fullName(s));
   for (const l of new Set(net.stations.flatMap((s) => s.lines))) { const name = LINES[l].name, on = net.stations.filter((s) => s.lines.includes(l)); for (const s of on) assert.ok(findStations(net, `${name} Line`).found.includes(s), `${name}: ${fullName(s)}`); }
 });
+
+const { ago } = await import("../lib/fresh.ts");
+test("times that are merely old, with nothing failed yet, are not blamed on anyone", () => {
+  const f = received(NOTHING, { mode: "live", at: RUSH, age: 0, stale: false, station: "x", arrivals: [] }, RUSH), woke = usable(f, RUSH + 100e3);
+  assert.ok(woke.old && woke.failed === null); assert.equal(blind(woke, true), null); assert.equal(blind(usable(missed(f, "leaveby"), RUSH + 100e3), true), "leaveby");
+  assert.deepEqual([0, 12e3, 59e3, 61e3, 130e3].map((m) => ago(RUSH, RUSH + m)), ["just now", "12 sec ago", "59 sec ago", "1 min ago", "2 min ago"]);
+});
+
+const { closest } = await import("../lib/start.ts");
+test("the closest stations are found from anywhere", async () => {
+  for (const s of net.stations) assert.ok(closest(net, s).slice(0, 2).some((c) => c.id === s.id), fullName(s)); // standing at each one
+  const willis = { x: -591, y: -376 }, list = closest(net, willis); assert.equal(list[0].name, "Quincy"); assert.ok(list.every((c, i) => !i || c.walk >= list[i - 1].walk));
+  const real = await walks(willis, list, disk); assert.ok(list.slice(0, 5).every((c) => real[c.id]), "each has a real walk");
+  const away = closest(net, spotAt(72.88, 19.08))[0]; assert.ok(away.walk > 30 && away.metres > 1e6); // another country
+});
+
+test("the simple map has every line, passing every station", async () => {
+  const { stretches } = await import("../lib/map/plain.ts"), all = stretches(net);
+  assert.equal(new Set(all.map((s) => s.color)).size, 8); assert.ok(all.some((s) => s.under) && all.some((s) => !s.under));
+  for (const s of net.stations) assert.ok(Math.min(...all.flatMap((l) => l.points.map(([x, y]) => Math.hypot(x - s.x, y - s.y)))) < 60, s.name);
+});

@@ -111,7 +111,7 @@ export class CityLight {
 
   get on() { return this.level > 0 && !this.broken && !this.flat; }
   setup(map: MapView, gl: WebGL2RenderingContext) {
-    this.map = map; this.gl = gl; this.made.clear(); this.drawn = ""; this.mirror = null;
+    this.map = map; this.gl = gl; this.made.clear(); this.drawn = ""; this.mirror = null; this.broken = this.ready = this.hasMirror = false; // also after a graphics reset
     try {
       this.building = program(gl, BUILDING_VS, BUILDING_FS); this.water = program(gl, WATER_VS, WATER_FS); this.ground = program(gl, GROUND_VS, GROUND_FS);
       this.tex = surfaceTextures(gl);
@@ -120,7 +120,7 @@ export class CityLight {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
     } catch (e) { this.fail(e); }
   }
-  private fail(e: unknown) { if (!this.broken) console.warn("[map] effects off:", e instanceof Error ? e.message : e); this.broken = true; this.ready = false; this.onReady(); }
+  fail(e: unknown) { if (!this.broken) console.warn("[map] effects off:", e instanceof Error ? e.message : e); this.broken = true; this.ready = false; this.onReady(); }
 
   // ---------- shapes from MapLibre ----------
   private collect(layer: string, solid: boolean): Shape[] {

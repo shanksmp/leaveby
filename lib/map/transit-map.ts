@@ -1,17 +1,20 @@
 import { AttributionControl, LngLat, Map as MapView, Marker, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { toLngLat } from "../geo";
+import { LINES } from "../lines";
 import { better, courseAt, placeReport, type Course, middle, queues, trainLength } from "../motion";
 import { projectOnTrack, type Network, type TrackPoint } from "../network";
 import type { Snapshot, TrainReport } from "../types";
 import { CityLight, type Fx } from "./city-layer";
 import { RailLayer, type DrawnTrain } from "./rail-layer";
+import { stretches, trainSpot } from "./plain";
 import { mapStyle } from "./style";
 
 type Moving = DrawnTrain & { id: string; report: TrainReport; course: Course; v: number; goal: number; seen: number };
 export type MapEvents = {
   onTrain(id: string): void; onStation(id: string): void; onEmpty(): void;
   onReady(): void; onLost(id: string): void; onSlow(): void;
+  /** The graphics chip stopped (false) or came back (true). */ onPicture(ok: boolean): void;
 };
 export type Padding = { left: number; right: number; top: number; bottom: number };
 
@@ -51,7 +54,10 @@ export class TransitMap {
     // Phones start one step down: their graphics chips are much weaker and nobody misses mirror reflections at that size.
     this.startFx = this.light.level = innerWidth < 720 || matchMedia("(pointer: coarse)").matches ? 1 : 2; this.light.calm = opt.calm;
     this.light.onReady = () => queueMicrotask(() => this.plainCity());
-    map.once("style.load", () => {
+    this.rails.onBroken = () => queueMicrotask(() => this.simple());
+    // Also runs after the graphics chip resets: the map library brings back its own layers, but not ours.
+    map.on("style.load", () => {
+      if (map.getLayer("rails")) return;
       const fx = this.light.layers();
       map.addLayer(fx.water, "street-small"); map.addLayer(fx.buildings, "area-names");
       map.addLayer(this.rails, "area-names");
@@ -63,18 +69,46 @@ export class TransitMap {
           type: "Feature", properties: { name: s.name, rank: 10 - s.lines.length }, geometry: { type: "Point", coordinates: toLngLat(s.x, s.y) },
         })),
       });
+      this.plainCity();
       map.once("render", () => { mark("map-tracks"); this.ev.onReady(); });
       map.once("idle", () => mark("map-complete"));
     });
+    let gone = 0; // a reset usually takes a moment; if it lasts, show the simple map meanwhile
+    map.on("webglcontextlost", () => { clearTimeout(gone); gone = window.setTimeout(() => this.ev.onPicture(false), 3000); this.stopReset = () => clearTimeout(gone); });
+    map.on("webglcontextrestored", () => { clearTimeout(gone); this.ev.onPicture(true); });
     map.on("error", (e) => console.warn("[map]", e.error?.message ?? e)); // a missing tile is not worth an alarm
     this.listen(el);
     const tick = (now: number) => { this.raf = requestAnimationFrame(tick); this.turning(now); this.schedule(now); };
     this.raf = requestAnimationFrame(tick);
   }
 
+  private stopReset: () => void = () => {};
+  /** Without our own drawing: lines, stations and trains as the map library's simple shapes. */
+  private simple() {
+    const map = this.map; if (!this.styled || !this.rails.broken) return;
+    this.plainCity();
+    if (map.getSource("lines")) return;
+    const wide = (k: number) => ["interpolate", ["linear"], ["zoom"], 10, 1.6 * k, 14, 4 * k, 17, 7 * k] as never, lane = (px: number) => ["*", ["get", "lane"], px], none = { type: "FeatureCollection" as const, features: [] };
+    map.addSource("lines", { type: "geojson", data: { type: "FeatureCollection", features: stretches(this.net).map((s) => ({ type: "Feature", properties: { color: s.color, under: s.under, lane: s.lane }, geometry: { type: "LineString", coordinates: s.points.map(([x, y]) => toLngLat(x, y)) } })) } });
+    map.addSource("trains", { type: "geojson", data: none });
+    const line = { "line-color": ["get", "color"] as never, "line-width": wide(1), "line-offset": ["interpolate", ["linear"], ["zoom"], 10, lane(1.6), 14, lane(4), 17, lane(7)] as never };
+    map.addLayer({ id: "lines-above", type: "line", source: "lines", filter: ["!", ["get", "under"]], layout: { "line-join": "round" }, paint: line }, "area-names");
+    map.addLayer({ id: "lines-under", type: "line", source: "lines", filter: ["get", "under"], layout: { "line-join": "round" }, paint: { ...line, "line-dasharray": [2, 1] } }, "area-names");
+    map.addLayer({ id: "station-dots", type: "circle", source: "stations", paint: { "circle-color": "#fff", "circle-stroke-color": "#1b2b33", "circle-radius": wide(0.9), "circle-stroke-width": 2 } }, "area-names");
+    map.addLayer({ id: "train-dots", type: "circle", source: "trains", paint: { "circle-color": ["get", "color"], "circle-stroke-color": "#fff", "circle-radius": wide(1.8), "circle-stroke-width": 2 } }, "area-names");
+  }
+  private dotsAt = 0;
+  private trainDots(now: number) {
+    if (!this.rails.broken || now - this.dotsAt < 250) return;
+    this.dotsAt = now;
+    (this.styled ? (this.map.getSource("trains") as GeoJSONSource | undefined) : undefined)?.setData({ type: "FeatureCollection", features: [...this.trains.values()].map((t) => ({ type: "Feature", properties: { color: LINES[t.line].color }, geometry: { type: "Point", coordinates: toLngLat(...trainSpot(t)) } })) });
+  }
+  /** False while the graphics chip is resetting: the map library then has no layers to ask about. */
+  private get styled() { return !!(this.map as { style?: unknown }).style; }
+
   /** MapLibre's own buildings are drawn only when ours are not. */
   private plainCity() {
-    if (this.map.getLayer("buildings")) this.map.setPaintProperty("buildings", "fill-extrusion-opacity", this.light.on && this.light.ready ? 0 : 1);
+    if (this.styled && this.map.getLayer("buildings")) this.map.setPaintProperty("buildings", "fill-extrusion-opacity", this.light.on && this.light.ready ? 0 : 1);
   }
   private setFx(level: Fx) { this.light.level = level; this.plainCity(); this.map.triggerRepaint(); }
 
@@ -177,7 +211,7 @@ export class TransitMap {
       t.selected = t.id === this.followId;
     }
     if (back) this.spread(() => true);
-    this.rails.trains = [...this.trains.values()];
+    this.rails.trains = [...this.trains.values()]; this.trainDots(frame);
   }
   /** Trains that have just been placed line up behind the one in front instead of standing inside it. */
   private spread(may: (t: Moving) => boolean) {
@@ -253,7 +287,7 @@ export class TransitMap {
   private way: [number, number][][] = [];
   /** The ways on foot, drawn as blue lines: to the train and, for an address, from it. */
   setWalk(lines: [number, number][][]) {
-    this.way = lines;
+    this.way = lines; if (!this.styled) return;
     (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: lines.map((line) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } })) });
   }
   /** Shows the whole walk, from above enough to follow it. */
@@ -299,7 +333,7 @@ export class TransitMap {
   }
   setFlat(flat: boolean, move = true) {
     this.opt.flat = flat; this.rails.flat = this.light.flat = flat; this.plainCity();
-    if (this.map.getLayer("buildings")) this.map.setLayoutProperty("buildings", "visibility", flat ? "none" : "visible");
+    if (this.styled && this.map.getLayer("buildings")) this.map.setLayoutProperty("buildings", "visibility", flat ? "none" : "visible");
     this.map.setMaxPitch(flat ? 0 : 72);
     if (!flat) this.map.dragRotate.enable();
     if (move && !this.followId) { const o = flat ? { pitch: 0, bearing: 0 } : { pitch: LOOP.pitch, bearing: LOOP.bearing }; if (this.opt.calm) this.map.jumpTo(o); else this.map.easeTo({ ...o, duration: 700 }); }
@@ -359,5 +393,5 @@ export class TransitMap {
   }
   /** For checks: pairs of trains drawn inside each other. */
   overlaps() { return queues([...this.trains.values()]).filter((q) => q.room < -12.5).map((q) => `${q.behind.id} in ${q.ahead.id} by ${Math.round(-q.room - 12)} m`); }
-  destroy() { cancelAnimationFrame(this.raf); this.followId = null; this.stopWatching(); this.map.remove(); }
+  destroy() { cancelAnimationFrame(this.raf); this.stopReset(); this.followId = null; this.stopWatching(); this.map.remove(); }
 }

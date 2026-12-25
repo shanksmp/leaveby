@@ -16,6 +16,8 @@ import { AlertsPanel } from "./Alerts";
 import { StationBoard, TrainCard } from "./Boards";
 import CommuteSign from "./CommuteSign";
 import WalkPanel from "./WalkPanel";
+import Closest from "./Closest";
+import PlainMap, { type PlainHandle } from "./PlainMap";
 import StationPicker from "./StationPicker";
 import GoForm, { Shortcuts } from "./GoForm";
 import { Icon } from "./bits";
@@ -33,7 +35,7 @@ function TurnButton({ way, map }: { way: -1 | 1; map: React.RefObject<TransitMap
   );
 }
 
-type View = { kind: "none" } | { kind: "plan" } | { kind: "find" } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | { kind: "station"; id: string } | { kind: "train"; id: string };
+type View = { kind: "none" } | { kind: "plan" } | { kind: "find"; /** Straight to the closest stations. */ near?: boolean } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | { kind: "station"; id: string } | { kind: "train"; id: string };
 const POLL = 20e3;
 
 async function getJson<T>(url: string): Promise<T> {
@@ -43,15 +45,18 @@ async function getJson<T>(url: string): Promise<T> {
   return body as T;
 }
 
-/** Calls `fn` now and then every `every` ms while the page is visible, and as soon as the connection goes or comes back. */
+/** Calls `fn` now and then every `every` ms while the page is visible, and at once when the connection changes or the phone wakes. */
 function usePoll(fn: (() => void) | null, every = POLL) {
   useEffect(() => {
     if (!fn) return;
-    fn();
-    let t = setInterval(fn, every);
-    const vis = () => { clearInterval(t); if (!document.hidden) { fn(); t = setInterval(fn, every); } };
-    document.addEventListener("visibilitychange", vis); addEventListener("online", vis); addEventListener("offline", vis);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); removeEventListener("online", vis); removeEventListener("offline", vis); };
+    let last = 0; const go = () => { last = Date.now(); fn(); }, due = () => { if (!document.hidden && Date.now() - last >= every) go(); };
+    go();
+    // Phones stop a page's timers while it sleeps and don't always say when it wakes, so look at the clock rather than trust one long timer.
+    const t = setInterval(due, 1000), back = () => { if (!document.hidden && Date.now() - last > 2000) go(); };
+    const wake = ["focus", "pageshow"], line = ["online", "offline"];
+    for (const e of ["visibilitychange", "resume"]) document.addEventListener(e, back);
+    wake.forEach((e) => addEventListener(e, back)); line.forEach((e) => addEventListener(e, go));
+    return () => { clearInterval(t); for (const e of ["visibilitychange", "resume"]) document.removeEventListener(e, back); wake.forEach((e) => removeEventListener(e, back)); line.forEach((e) => removeEventListener(e, go)); };
   }, [fn, every]);
 }
 
@@ -83,6 +88,9 @@ export default function App() {
   const [net, setNet] = useState<Network | null>(null), [snap, setSnap] = useState<Snapshot | null>(null);
   const [places, setPlaces] = useState<Places>({ home: null, work: null }), [going, setGoing] = useState<Going | null>(null), [spot, setSpot] = useState<Spot | null>(null), [lost, setLost] = useState<string | null>(null), [view, setView] = useState<View>({ kind: "none" });
   const [ready, setReady] = useState(false), [flat, setFlat] = useState(false), [noMap, setNoMap] = useState(false), [note, setNote] = useState("");
+  /** Whose closest stations to show: where you are (no address), or an address. */
+  const [near, setNear] = useState<{ spot: Spot; address: string | null } | "looking" | null>(null), [nearLost, setNearLost] = useState("");
+  const plain = useRef<PlainHandle>(null);
   const [now, setNow] = useState(0), [snapAt, setSnapAt] = useState(0);
   const latest = useRef<{ snap: Snapshot | null; view: View; from: string | null; going: Going | null; spot: Spot | null }>({ snap, view, from: null, going, spot });
 
@@ -125,6 +133,7 @@ export default function App() {
           onStation: (id) => setView({ kind: "station", id }),
           onEmpty: () => { if (latest.current.view.kind === "station") setView({ kind: "none" }); },
           onReady: () => setReady(true),
+          onPicture: (ok) => setNoMap(!ok),
           onLost: () => { setView({ kind: "none" }); setNote("That train finished its run."); },
           onSlow: () => { made?.setFlat(true); setFlat(true); setNote("Switched to the lighter 2D map to keep things smooth."); },
         }, { flat: startFlat, calm, home: latest.current.from, padding: padding() });
@@ -226,7 +235,8 @@ export default function App() {
   const boards = useFeeds(stationId ? [stationId] : [], now), board = stationId ? boards.at(stationId) : null;
   useEffect(() => { map.current?.ride(rideId); }, [rideId, ready]);
   useEffect(() => { map.current?.mark(to ? [from, exit?.station ?? (target ? null : to)].filter((x) => x !== null) : [], stationId); }, [from, to, exit?.station, target, stationId, ready]);
-  useEffect(() => { map.current?.setHere(origin); }, [origin, ready]);
+  const spotShown = near && near !== "looking" && (view.kind === "find" || view.kind === "station") ? near.spot : origin;
+  useEffect(() => { map.current?.setHere(spotShown); }, [spotShown, ready]);
   useEffect(() => { map.current?.setGoal(target); }, [target, ready]);
   useEffect(() => { map.current?.setWalk([route, lastWalk].flatMap((w) => (w ? [w.line] : []))); }, [route, lastWalk, ready]);
   const look = useRef(() => {});
@@ -248,14 +258,21 @@ export default function App() {
     else setNote("That train hasn't started its run yet, so it isn't on the map.");
   };
   const close = () => setView({ kind: "none" });
+  const nearMe = () => {
+    setNear("looking"); setNearLost("");
+    locate().then((spot) => setNear((n) => (n === "looking" ? { spot, address: null } : n)), (e: Error) => { setNear((n) => (n === "looking" ? null : n)); setNearLost(e.message.replace("Pick your start station instead.", "Type an address or a station instead.")); });
+  };
+  const find1 = (near = false) => { setNear(null); setNearLost(""); setView({ kind: "find", near }); if (near) nearMe(); };
   const train = view.kind === "train" ? snap?.trains.find((t) => `${t.line}-${t.run}` === view.id) : undefined;
+  const wideScreen = noMap && innerWidth >= 720;
   const switchView = () => { const f = !flat; setFlat(f); map.current?.setFlat(f); try { localStorage.setItem("leaveby.view", f ? "2d" : "3d"); } catch { /* fine */ } };
   const live = snap?.mode === "live";
 
   return (
     <main className={`app view-${view.kind}`}>
       <div ref={mapEl} className="map" role="region" aria-label="Map of 'L' trains. Use Find a station for the same information as a list." />
-      {noMap && <p className="no-map">This browser can&apos;t draw the 3D map. Your trip and station times below still work.</p>}
+      {noMap && net && <PlainMap ref={plain} net={net} snap={snap} trip={[from, exit?.station ?? (target ? null : to), stationId].filter((x): x is string => x !== null)} walk={[route, lastWalk].flatMap((w) => (w ? [w.line] : []))} here={spotShown}
+        center={stationId ?? from} left={wideScreen ? 390 : 0} onStation={(id) => setView({ kind: "station", id })} onTrain={(id) => setView({ kind: "train", id })} />}
 
       <div className="top">
         <h1>Leaveby</h1>
@@ -272,15 +289,15 @@ export default function App() {
       </div>
 
       <div className="tools">
-        <button onClick={() => setView({ kind: "find" })} aria-label="Find a station"><Icon name="search" /></button>
-        <button onClick={() => { close(); look.current(); }} aria-label={from ? "Back to my trip" : "Back to the Loop"}><Icon name="home" /></button>
-        <button onClick={switchView} aria-label={flat ? "Switch to the 3D map" : "Switch to the 2D map"} className="word">{flat ? "3D" : "2D"}</button>
+        <button onClick={() => find1()} aria-label="Find a station"><Icon name="search" /></button>
+        <button onClick={() => { close(); look.current(); plain.current?.home(); }} aria-label={from ? "Back to my trip" : "Back to the Loop"}><Icon name="home" /></button>
+        {!noMap && <><button onClick={switchView} aria-label={flat ? "Switch to the 3D map" : "Switch to the 2D map"} className="word">{flat ? "3D" : "2D"}</button>
         <span className="turn">
           <TurnButton way={-1} map={map} /><TurnButton way={1} map={map} />
-        </span>
-        <span className="zoom">
-          <button onClick={() => map.current?.zoomBy(0.8)} aria-label="Zoom in"><Icon name="plus" /></button>
-          <button onClick={() => map.current?.zoomBy(-0.8)} aria-label="Zoom out"><Icon name="minus" /></button>
+        </span></>}
+        <span className={noMap ? "zoom always" : "zoom"}>
+          <button onClick={() => { if (noMap) plain.current?.zoomBy(0.8); else map.current?.zoomBy(0.8); }} aria-label="Zoom in"><Icon name="plus" /></button>
+          <button onClick={() => { if (noMap) plain.current?.zoomBy(-0.8); else map.current?.zoomBy(-0.8); }} aria-label="Zoom out"><Icon name="minus" /></button>
         </span>
       </div>
 
@@ -299,7 +316,11 @@ export default function App() {
         {net && view.kind === "find" && (
           <section className="panel find">
             <div className="panel-head"><h2>Find a station</h2><button className="round" aria-label="Close" onClick={close}><Icon name="close" /></button></div>
-            <StationPicker net={net} label="Station name or line" value={null} autoFocus onPick={(id) => setView({ kind: "station", id })} />
+            <button type="button" className="near-me" disabled={near === "looking"} onClick={nearMe}><Icon name="spot" />{near === "looking" ? "Finding you…" : "Closest to me"}</button>
+            {nearLost && <p className="problem" role="alert">{nearLost}</p>}
+            <StationPicker key={view.near ? "near" : "all"} net={net} label="Station, line or address" addresses value={near && near !== "looking" ? near.address : null} autoFocus={!view.near}
+              onPick={(id) => { if (net.byId.has(id)) setView({ kind: "station", id }); else { setNearLost(""); setNear({ spot: placeAt(net, id), address: id }); } }} />
+            {near && near !== "looking" && <Closest net={net} spot={near.spot} from={near.address && placeAt(net, near.address).name} onPick={(id) => setView({ kind: "station", id })} />}
           </section>
         )}
         {net && view.kind === "station" && (
@@ -318,7 +339,7 @@ export default function App() {
         {view.kind !== "plan" && (going && net && to ? (
           <CommuteSign net={net} now={now} from={beside ? null : from} to={to} walk={plan?.start.walk ?? options[0]?.walk ?? null}
             off={plan && exit ? { station: exit.station, walk: exit.walk, door: doorAt(plan) } : null} places={places}
-            result={result} asOf={asOf} old={old ? lists.find((f) => f.data && f.old)!.failed ?? "cta" : null} lost={lostTimes} problem={(here && !spot ? "Finding your nearest station…" : waiting && !beside ? "Finding the way there…" : null)}
+            result={result?.kind === "none" && old && !lostTimes ? null : result} asOf={asOf} old={old ? lists.find((f) => f.data && f.old)!.failed ?? "waiting" : null} lost={lostTimes} problem={(here && !spot ? "Finding your nearest station…" : waiting && !beside ? "Finding the way there…" : null)}
             alerts={mineAlerts} around={around} checked={notices.data ? "yes" : notices.failed ? "failed" : "waiting"} onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null}
             other={other && !beside ? other : null} onSwitch={() => { if (other) { kept.current = { going, key: planKey(other.plan), via: other.plan.result?.kind === "go" ? via(net, other.plan.result.option.route) : [] }; redraw((n) => n + 1); } }}
             onFlip={() => { const back = here ? from : from1; if (back) go({ to: back, from: to }); }} onEdit={() => setView({ kind: "plan" })} onEnd={() => go(null)} onRide={ride}
@@ -328,6 +349,7 @@ export default function App() {
             <p className="leave">Where to?</p>
             <p>Pick a station or type an address. We&apos;ll find the best train and tell you when to leave.</p>
             <button className="primary" disabled={!net} onClick={() => setView({ kind: "plan" })}>Plan a trip</button>
+            <button className="near-me" disabled={!net} onClick={() => find1(true)}><Icon name="spot" />Find my closest station</button>
             {net && <Shortcuts net={net} places={places} onPick={(id) => go({ to: id, from: "here" })} />}
           </section>
         ))}

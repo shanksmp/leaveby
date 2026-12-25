@@ -9,8 +9,8 @@ import { branchOf, fullName } from "@/lib/start";
 import { LineDots } from "./bits";
 
 /** A type-to-search list of stations and, where it helps, Chicago addresses. Several stations share a name, so the line colours always show. */
-export default function StationPicker({ net, label, value, onPick, autoFocus, hideLabel, addresses }: {
-  net: Network; label: string; value: string | null; onPick(id: string): void; autoFocus?: boolean; hideLabel?: boolean; /** Also take street addresses. */ addresses?: boolean;
+export default function StationPicker({ net, label, value, onPick, autoFocus, hideLabel, addresses, fill }: {
+  net: Network; label: string; value: string | null; onPick(id: string): void; autoFocus?: boolean; hideLabel?: boolean; /** Also take street addresses. */ addresses?: boolean; /** A form field: a whole name typed counts as picked. */ fill?: boolean;
 }) {
   const id = useId(), [query, setQuery] = useState<string | null>(null), [at, setAt] = useState(0), list = useRef<HTMLUListElement>(null);
   const chosen = value ? net.stations[net.byId.get(value) ?? -1] ?? null : null, address = value && !chosen ? readAddress(value)?.label : null;
@@ -29,7 +29,7 @@ export default function StationPicker({ net, label, value, onPick, autoFocus, hi
   const leave = () => {
     leaving.current = false; const q = typed.current; typed.current = null;
     // In the trip form, typing a whole name counts as picking it, as long as only one station has that name.
-    const same = addresses && q ? net.stations.filter((s) => plain(s.name) === plain(q)) : [];
+    const same = fill && q ? net.stations.filter((s) => plain(s.name) === plain(q)) : [];
     if (same.length === 1) onPick(same[0].id);
     setQuery(null);
   };

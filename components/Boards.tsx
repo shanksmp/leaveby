@@ -7,7 +7,7 @@ import type { Station } from "@/lib/network";
 import type { Alert, Arrival, LineId, StationArrivals, TrainReport } from "@/lib/types";
 import { AlertRow } from "./Alerts";
 import { blind, CAUSES, type Feed } from "@/lib/fresh";
-import { AskCta, NoTimes, OldTimes, Icon, LineDots } from "./bits";
+import { AskCta, NoTimes, OldTimes, Updated, Icon, LineDots } from "./bits";
 
 const due = (at: number, now: number) => { const m = Math.round((at - now) / 60e3); return m < 1 ? "Due" : `${m} min`; };
 
@@ -36,8 +36,8 @@ export function StationBoard({ station, feed, now, holidays, alerts, busy, onClo
           <p><b>{busy.label}</b><small>{busy.detail}</small></p>
         </div>
       )}
-      {lost ? <div className="empty"><b>{CAUSES[lost].title}</b><NoTimes why={lost} asOf={asOf} now={now} holidays={holidays} /></div> : !data ? <p className="empty">Loading the next trains…</p> : old && asOf !== null && <OldTimes why={feed.failed ?? "cta"} asOf={asOf} />}
-      {!lost && data && !groups.size && <><p className="empty">CTA isn&apos;t listing any trains here right now. We&apos;ll keep checking.</p><AskCta now={now} holidays={holidays} /></>}
+      {lost ? <div className="empty"><b>{CAUSES[lost].title}</b><NoTimes why={lost} asOf={asOf} now={now} holidays={holidays} /></div> : !data || (old && !groups.size) ? <p className="empty">Loading the next trains…</p> : old && asOf !== null && <OldTimes why={feed.failed ?? "waiting"} asOf={asOf} />}
+      {!lost && data && !old && !groups.size && <><p className="empty">CTA isn&apos;t listing any trains here right now. We&apos;ll keep checking.</p><AskCta now={now} holidays={holidays} /></>}
       <ul>
         {[...groups.values()].map((g) => (
           <li key={g.line + g.dest}>
@@ -48,6 +48,7 @@ export function StationBoard({ station, feed, now, holidays, alerts, busy, onClo
           </li>
         ))}
       </ul>
+      {data && !old && asOf !== null && <Updated asOf={asOf} now={now} />}
       <p className="fine">{station.step ? (alerts.some((a) => a.kind === "elevator") ? "Step-free station, but see the elevator alert above." : "Step-free access.") : "No step-free access."} Tap a row to find that train.</p>
     </section>
   );

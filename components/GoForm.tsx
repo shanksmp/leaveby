@@ -36,7 +36,7 @@ export default function GoForm({ net, going, places, problem: told, onGo, onCanc
       onGo({ to, from: here ? "here" : from! });
     }}>
       <div className="panel-head"><h2>Where to?</h2><button type="button" className="round" aria-label="Close" onClick={onCancel}><Icon name="close" /></button></div>
-      <StationPicker net={net} label="Going to" addresses value={to} autoFocus={!to} onPick={(id) => { setTo(id); setProblem(""); }} />
+      <StationPicker net={net} label="Going to" addresses fill value={to} autoFocus={!to} onPick={(id) => { setTo(id); setProblem(""); }} />
       {!to && <Shortcuts net={net} places={places} onPick={(id) => { setTo(id); setProblem(""); }} />}
       <fieldset className="where">
         <legend>Starting from</legend>
@@ -45,7 +45,7 @@ export default function GoForm({ net, going, places, problem: told, onGo, onCanc
       </fieldset>
       {here
         ? <p className="fine">Finds the best station and works out the walk. Your exact location and the addresses you type stay on this device.</p>
-        : <>{told && <p className="problem" role="alert">{told}</p>}<StationPicker net={net} label="Start at" addresses value={from} onPick={(id) => { setFrom(id); setProblem(""); }} /></>}
+        : <>{told && <p className="problem" role="alert">{told}</p>}<StationPicker net={net} label="Start at" addresses fill value={from} onPick={(id) => { setFrom(id); setProblem(""); }} /></>}
       {problem && <p className="problem" role="alert">{problem}</p>}
       <button className="primary">Find my train</button>
       {(places.home || places.work) && <p className="fine">Home and Work are saved on this device only. <button type="button" className="link" onClick={onForget}>Forget them</button></p>}

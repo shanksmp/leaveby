@@ -34,5 +34,7 @@ export function usable(f: Feed, now: number): Feed & { old: boolean } {
 /** Why there are no times to show, or null if there are, or if we're still asking. An old list that has run dry counts as not knowing. */
 export function blind(f: Feed & { old: boolean }, empty: boolean): Cause | null {
   if (!f.data) return f.failed;
-  return empty && f.old ? f.failed ?? "cta" : null;
+  return empty && f.old ? f.failed : null;
 }
+/** "12 sec ago", for the line that shows the times are alive. */
+export const ago = (asOf: number, now: number) => { const s = Math.max(0, Math.round((now - asOf) / 1000)); return s < 5 ? "just now" : s < 60 ? `${s} sec ago` : `${Math.floor(s / 60)} min ago`; };

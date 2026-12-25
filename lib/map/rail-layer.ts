@@ -174,11 +174,18 @@ export class RailLayer implements CustomLayerInterface {
 
   markStations(trip: string[], selected: string | null) {
     this.net.stations.forEach((s, i) => { this.dotData[i * 7 + 4] = trip.includes(s.id) ? 1 : 0; this.dotData[i * 7 + 5] = s.id === selected ? 1 : 0; });
-    if (this.gl) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.dotBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, this.dotData, this.gl.DYNAMIC_DRAW); this.map.triggerRepaint(); }
+    if (this.gl && !this.broken && !this.gl.isContextLost()) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.dotBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, this.dotData, this.gl.DYNAMIC_DRAW); this.map.triggerRepaint(); }
   }
 
+  /** Set when this device can't do our drawing. Trains still move and can be tapped; simple shapes are drawn instead. */
+  broken = false;
+  onBroken: () => void = () => {};
+  private fail(e: unknown) { if (this.broken) return; this.broken = true; console.warn("[map] simple lines instead:", e instanceof Error ? e.message : e); this.light.fail(e); this.onBroken(); }
   onAdd(map: MapView, gl: WebGL2RenderingContext) {
-    this.map = map; this.gl = gl; this.light.setup(map, gl);
+    this.map = map; this.gl = gl; this.broken = false; this.light.setup(map, gl);
+    try { this.build(gl); } catch (e) { this.fail(e); }
+  }
+  private build(gl: WebGL2RenderingContext) {
     this.ribbon = program(gl, RIBBON_VS, RIBBON_FS); this.box = program(gl, BOX_VS, BOX_FS); this.dot = program(gl, DOT_VS, DOT_FS);
     const attr = (i: number, size: number, stride: number, at: number, per = 0) => {
       gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, at * 4); gl.vertexAttribDivisor(i, per);
@@ -289,6 +296,11 @@ export class RailLayer implements CustomLayerInterface {
       m[12 + r] = M[r] * ox + M[4 + r] * oy + M[12 + r];
     }
     this.mf.set(m);
+    if (this.broken) return;
+    try { this.lightUp(gl); } catch (e) { this.fail(e); }
+  }
+  private lightUp(gl: WebGL2RenderingContext) {
+    const m = this.m;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.carBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.carData, 0, this.cars * FLOATS);
     if (this.flat) return;
     const { mpp, track } = this.scales(), zoom = this.map.getZoom();
@@ -304,7 +316,8 @@ export class RailLayer implements CustomLayerInterface {
     });
   }
 
-  render(gl: WebGL2RenderingContext) {
+  render(gl: WebGL2RenderingContext) { if (!this.broken) try { this.paint(gl); } catch (e) { this.fail(e); } }
+  private paint(gl: WebGL2RenderingContext) {
     const { mpp, track } = this.scales(), zoom = this.map.getZoom(), lit = this.light.on && this.light.ready && !this.flat;
 
     gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.DEPTH_TEST);

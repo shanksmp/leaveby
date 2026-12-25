@@ -1,7 +1,7 @@
 import { LINES, lineName } from "@/lib/lines";
 import type { LineId } from "@/lib/types";
 import { clockFull } from "@/lib/chicago";
-import { CAUSES, type Cause } from "@/lib/fresh";
+import { ago, CAUSES, type Cause } from "@/lib/fresh";
 import { answersNow, CTA_HOURS, CTA_PHONE } from "@/lib/contact";
 
 export function LineTag({ line, short }: { line: LineId; short?: boolean }) {
@@ -26,9 +26,12 @@ export function Icon({ name }: { name: keyof typeof PATHS }) {
 }
 
 /** Times we can no longer vouch for. */
-export function OldTimes({ why, asOf }: { why: Cause; asOf: number }) {
+export function OldTimes({ why, asOf }: { why: Cause | "waiting"; asOf: number }) {
+  if (why === "waiting") return <p className="more">Getting the latest times…</p>; // just woken up: nothing has failed yet
   return <p className="old" role="status"><b>{CAUSES[why].title}.</b> These times are from {clockFull(asOf)} and may have changed.</p>;
 }
+/** Shows that the page keeps itself up to date. */
+export function Updated({ asOf, now }: { asOf: number; now: number }) { return <p className="ago">Updates by itself. Last update {ago(asOf, now)}.</p>; }
 /** We don't know, which is not the same as no trains. The headline is the caller's: CAUSES[why].title. */
 export function NoTimes({ why, asOf, now, holidays }: { why: Cause; asOf: number | null; now: number; holidays: Record<string, number> }) {
   return (

@@ -74,3 +74,9 @@ export function better<T extends Plan>(plans: T[], plan: T | undefined): { plan:
   const marked = (p: Plan) => (p.result?.kind === "go" ? p.result.option.route.hassle - 240 * (p.result.option.route.legs.length - 1) : 0); // what CTA alerts count against it
   return marked(plan) > marked(other) ? { plan: other, why: "trouble" } : null;
 }
+
+/** The nearest stations, whichever lines they're on. A few more than we show, because the real walk can change the order. */
+export function closest(net: Network, spot: Spot, most = 8) {
+  return net.stations.map((s) => ({ id: s.id, name: s.name, lines: s.lines, x: s.x, y: s.y, walk: walkTo(net, spot, s.id), metres: Math.hypot(s.x - spot.x, s.y - spot.y) }))
+    .sort((a, b) => a.walk - b.walk || a.metres - b.metres).slice(0, most);
+}
