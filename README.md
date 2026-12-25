@@ -3,7 +3,36 @@
 A 3D map of Chicago's 'L' that tells you when to leave. It shows live trains when a CTA key is set, and clearly labelled **sample trains** when it isn't.
 "Leaveby" is a working name; it has not been checked against trademarks or web addresses.
 
-## Open it
+## Try it, even if you're not in Chicago
+
+Open **https://leaveby-lac.vercel.app** on a phone or computer. There's nothing to install and no account.
+
+1. Press **Plan a trip**.
+2. Under **Going to**, type a place from the table and pick it from the list.
+3. Under **Starting from**, choose **Somewhere else** and type the other one. ("My location" only works in Chicago.)
+4. Press **Find my train**.
+
+| Trip | Starting from | Going to |
+| --- | --- | --- |
+| Willis Tower to a Cubs game at Wrigley Field | `233 S Wacker Dr` | `1060 W Addison St` |
+| Art Institute to a White Sox game | `111 S Michigan Ave` | `333 W 35th St` |
+| O'Hare airport to Millennium Park | `O'Hare` | `201 E Randolph St` |
+| Midway airport to Willis Tower | `Midway` | `233 S Wacker Dr` |
+| Navy Pier to Lincoln Park Zoo (a long walk at each end) | `600 E Grand Ave` | `2001 N Clark St` |
+
+Then try these:
+
+- Tap the **walking person** for directions on foot, and **Show on map** to see them.
+- Tap the **two arrows** for the trip back.
+- Tap a **train** to ride along with it, or a **station** to see what's coming.
+- Drag to move the map, and use the turn buttons to look around.
+
+Type addresses as shown: place names like "Navy Pier" don't work yet. The trains are live and all times are Chicago time, so late at night there
+you'll see fewer of them: only the Red and Blue lines run all night.
+
+Found something odd or confusing? Send a screenshot and say what you expected.
+
+## Open it on your own computer
 
 You need Node 24 or newer. In Terminal, inside this folder:
 
