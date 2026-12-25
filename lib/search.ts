@@ -1,6 +1,7 @@
 // Finding a station from what people really type: no apostrophes, half words, and spelling mistakes.
 import { LINES } from "./lines";
 import type { Network } from "./network";
+import { branchOf } from "./start";
 
 /** Small letters and numbers only. Apostrophes vanish ("O'Hare" is "ohare"); other marks become spaces. */
 export const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f'’‘`´]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -23,16 +24,17 @@ export function slips(typed: string, word: string, most: number, half = false): 
 export const forgive = (w: string) => (/\d/.test(w) || w.length < 4 ? 0 : w.length < 7 ? 1 : 2);
 
 const ALSO: Record<string, string> = { "O'Hare": "airport ord", Midway: "airport mdw" };
-const FILLER = new Set(["station", "stop", "airport", "the", "chicago", "cta", "l"]);
+const FILLER = new Set(["station", "stop", "airport", "the", "chicago", "cta", "l", "line", "lines"]);
 
 /** Stations that fit, best first. `close` means nothing fits as typed, and these are the nearest spellings. */
 export function findStations(net: Network, query: string): { found: Network["stations"]; close: boolean } {
   const typed = plain(query).split(" ").filter(Boolean), all = net.stations.map((s) => {
-    const name = plain(s.name); return { s, name, joined: name.replace(/ /g, ""), words: plain(`${s.name} ${ALSO[s.name] ?? ""} ${s.lines.map((l) => LINES[l].name).join(" ")}`).split(" ") };
+    const name = plain(s.name); return { s, name, joined: name.replace(/ /g, ""), words: plain(`${s.name} ${ALSO[s.name] ?? ""} ${s.lines.map((l) => LINES[l].name).join(" ")}`).split(" "),
+      branch: plain(branchOf(s.id) ?? "").split(" ").filter(Boolean) };
   });
   const exact = (words: string[]) => {
     const joined = words.join("");
-    return all.filter((a) => words.every((w) => a.words.some((t) => t.startsWith(w))) || (joined.length > 2 && a.joined.startsWith(joined)) || (joined.length > 4 && a.joined.includes(joined)))
+    return all.filter((a) => (words.every((w) => [...a.words, ...a.branch].some((t) => t.startsWith(w))) && (!a.branch.length || words.some((w) => a.words.some((t) => t.startsWith(w))))) || (joined.length > 2 && a.joined.startsWith(joined)) || (joined.length > 4 && a.joined.includes(joined)))
       .map((a) => ({ a, late: Number(!a.name.startsWith(words[0] ?? "") && !a.joined.startsWith(joined)) })).sort((p, q) => p.late - q.late).map(({ a }) => a.s);
   };
   const core = typed.filter((w) => !FILLER.has(w));

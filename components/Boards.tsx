@@ -1,4 +1,5 @@
 "use client";
+import { fullName } from "@/lib/start";
 import { clock } from "@/lib/chicago";
 import { LINES, lineName } from "@/lib/lines";
 import type { Busy } from "@/lib/busy";
@@ -20,9 +21,9 @@ export function StationBoard({ station, data, problem, now, alerts, busy, onClos
     groups.get(k)!.list.push(a);
   }
   return (
-    <section className="panel board" aria-label={`Next trains at ${station.name}`}>
+    <section className="panel board" aria-label={`Next trains at ${fullName(station)}`}>
       <div className="panel-head">
-        <h2>{station.name}</h2><LineDots lines={station.lines} />
+        <h2>{fullName(station)}</h2><LineDots lines={station.lines} />
         <button className="round" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </div>
       {alerts.length > 0 && <div className="alert-rows">{alerts.map((a) => <AlertRow key={a.id} alert={a} onOpen={onAlerts} />)}</div>}
@@ -60,7 +61,7 @@ export function TrainCard({ train, next, now, onClose, onStation }: {
       </div>
       <p className="next">
         <span>Next stop</span>
-        {next && <button className="link" onClick={() => onStation(next.id)}>{next.name}</button>}
+        {next && <button className="link" onClick={() => onStation(next.id)}>{fullName(next)}</button>}
         <b>{train.arrives < now + 20e3 ? "Arriving" : due(train.arrives, now)}</b>
       </p>
       <p className="fine">Run {train.run}. {train.delayed ? "Reported running late. " : ""}Position is approximate.</p>

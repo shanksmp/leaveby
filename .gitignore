@@ -8,3 +8,6 @@ AGENTS.md
 .DS_Store
 *.log
 .vercel
+
+# Videos made for sharing: big, and not part of the app
+/ad/

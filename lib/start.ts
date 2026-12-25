@@ -14,9 +14,14 @@ export const FAR = 30, CLOSE = 10; // minutes: too far to suggest walking to; cl
 
 export const spotAt = (lng: number, lat: number): Spot => { const [x, y] = toModel(lng, lat); return { x, y }; };
 
+/** Two pairs of stations share both a name and a line. CTA tells them apart by branch, and so do we. */
+const BRANCH: Record<string, string> = { "40750": "O'Hare branch", "40670": "O'Hare branch", "40980": "Forest Park branch", "40220": "Forest Park branch" };
+export const branchOf = (id: string): string | null => BRANCH[id] ?? null;
+export const fullName = (s: { id: string; name: string }) => (BRANCH[s.id] ? `${s.name} (${BRANCH[s.id]})` : s.name);
+
 /** A station or an address, by its id. */
 export function placeAt(net: Network, id: string): { id: string; name: string; x: number; y: number } {
-  const i = net.byId.get(id); if (i !== undefined) return net.stations[i];
+  const i = net.byId.get(id); if (i !== undefined) return { ...net.stations[i], name: fullName(net.stations[i]) };
   const a = readAddress(id); if (!a) throw new Error(`No such place: ${id}`);
   return { ...a, name: a.label };
 }

@@ -19,7 +19,7 @@ export const readStreets = (rows: Row[]): Street[] => rows.map(([d, n, t, x, ...
 
 const SHORT: Record<string, string> = { north: "n", south: "s", east: "e", west: "w", street: "st", avenue: "ave", av: "ave", boulevard: "blvd", drive: "dr", road: "rd", place: "pl", court: "ct", parkway: "pkwy", lane: "ln", terrace: "ter", highway: "hwy", plaza: "plz", square: "sq", saint: "st", expressway: "expy" };
 /** Does this look like someone typing an address, and not a station such as "35th"? */
-export const looksLikeAddress = (q: string) => /^\s*\d{1,5}\s+\S/.test(q);
+export const looksLikeAddress = (q: string) => /^\s*\d+\s+\S/.test(q);
 
 /** The number's position along the street, or null if the street has no such number. */
 function along(s: Street, n: number): [number, number] | null {

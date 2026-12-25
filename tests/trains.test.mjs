@@ -400,3 +400,14 @@ test("stations and streets are found however they're spelled", async () => {
   const streets = readStreets(JSON.parse(await readFile(new URL("../public/addresses.json", import.meta.url), "utf8"))), at = (q) => findAddresses(streets, q)[0]?.label;
   assert.equal(at("1060 w adison st"), "1060 W Addison St"); assert.equal(at("111 s michagan"), "111 S Michigan Ave"); assert.equal(at("500 n xyzzy st"), undefined);
 });
+
+const { fullName } = await import("../lib/start.ts");
+test("no two stations look the same, and lines can be searched by their full name", () => {
+  const seen = new Set(); for (const s of net.stations) for (const l of s.lines) { const k = `${fullName(s)}|${l}`; assert.ok(!seen.has(k), k); seen.add(k); }
+  const names = (q) => findStations(net, q).found.map(fullName);
+  assert.deepEqual(names("Harlem Forest Park"), ["Harlem (Forest Park branch)"]); assert.deepEqual(names("western ohare"), ["Western (O'Hare branch)"]);
+  assert.deepEqual(names("forest park"), ["Forest Park"]); assert.deepEqual(names("Ohare"), ["O'Hare"]);
+  for (const l of ["Blue", "Red", "Brown"]) assert.deepEqual(names(`${l} Line`), names(l)); assert.ok(names("Blue Line").length === 33);
+  assert.equal(placeAt(net, "40980").name, "Harlem (Forest Park branch)");
+  assert.ok(looksLikeAddress("999999 S Wacker Dr"));
+});
