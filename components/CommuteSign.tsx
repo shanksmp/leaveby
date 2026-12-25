@@ -4,18 +4,19 @@ import { LINES, lineName } from "@/lib/lines";
 import type { Alert } from "@/lib/types";
 import type { Network } from "@/lib/network";
 import { changes, SPARE, type Answer } from "@/lib/plan";
+import { placeAt } from "@/lib/start";
 import type { Places } from "@/lib/trip";
 import type { Relevant } from "@/lib/alerts";
 import { AlertRow } from "./Alerts";
 import { Icon } from "./bits";
 
-export default function CommuteSign({ net, from, to, walk, places, result, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk }: {
+export default function CommuteSign({ net, from, to, walk, places, result, problem, alerts, around, checked, onFlip, onEdit, onEnd, onSave, onRide, onAlerts, onWalk, off }: {
   net: Network; /** The start station, once we know it. */ from: string | null; to: string; /** Minutes on foot, or null when starting at the station. */ walk: number | null; places: Places; result: Answer | null; problem: string | null;
   /** CTA alerts that touch this trip, and whether we managed to ask. */
   alerts: Relevant; /** Trouble this answer steers around. */ around: Alert[]; checked: "yes" | "waiting" | "failed";
-  onFlip(): void; onEdit(): void; onEnd(): void; onSave(as: "home" | "work"): void; onRide(run: string): void; onAlerts(): void; /** Null when there is no way to show. */ onWalk: (() => void) | null;
+  onFlip(): void; onEdit(): void; onEnd(): void; onSave(as: "home" | "work"): void; onRide(run: string): void; onAlerts(): void; /** Null when there is no way to show. */ onWalk: (() => void) | null; /** For an address: where to get off, the walk from there, and when you'd be at the door. */ off: { station: string; walk: number | null; door: number } | null;
 }) {
-  const name = (id: string) => net.stations[net.byId.get(id)!].name;
+  const name = (id: string) => placeAt(net, id).name;
   const go = result?.kind === "go" ? result : null, a = go?.option.arrival;
   const calm = go?.level === "ok";
   // "Running normally" is a promise, so it needs both the trains and CTA's alerts to agree.
@@ -44,10 +45,11 @@ export default function CommuteSign({ net, from, to, walk, places, result, probl
           {trouble}
           {(!calm || planned || !trouble.length) && <p className={`status ${planned ? "" : go.level}`}>{status}</p>}
           {changes(net, go.option.route).map((c) => <p key={c.text} className="change">{c.text}.</p>)}
+          {off && <p className="change">Get off at {name(off.station)}, then walk {off.walk} min.</p>}
           {around.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} lead="Going around: " />)}
           {alerts.elevators.map((x) => <AlertRow key={x.id} alert={x} onOpen={onAlerts} />)}
           <p className="more">
-            {walk !== null && go.leaveIn > 0 && <>Includes the walk and {SPARE} spare minutes. </>}Arrive about {clockFull(go.option.reach)}.{go.later.length > 0 && <> Then {go.later.map((o) => clock(o.board)).join(", ")}.</>}
+            {walk !== null && go.leaveIn > 0 && <>Includes the walk and {SPARE} spare minutes. </>}{off ? <>At the door about {clockFull(off.door)}.</> : <>Arrive about {clockFull(go.option.reach)}.</>}{go.later.length > 0 && <> Then {go.later.map((o) => clock(o.board)).join(", ")}.</>}
           </p>
         </>
       ) : (

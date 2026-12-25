@@ -11,7 +11,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   async headers() {
     // These change only when the app is rebuilt, so let browsers and the CDN keep them for a day.
-    const kept = ["/network.json", "/maplibre/:file*", "/walk/:file*"].map((source) => ({
+    const kept = ["/network.json", "/addresses.json", "/maplibre/:file*", "/walk/:file*"].map((source) => ({
       source, headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
     }));
     return [...kept, { source: "/:path*", headers: [

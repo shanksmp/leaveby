@@ -329,3 +329,48 @@ test("turns are called the right way", () => {
   const hop = new Streets(); hop.add({ n: ["", "A St", "C St"], e: [[1, 0, 0, 200, 0], [2, 200, 0, 0, 20], [1, 200, 20, 200, 0]] });
   assert.deepEqual(hop.ways({ x: 0, y: 0 }, { x: [[400, 20]] }).x.steps, [{ text: "Head east on A St", metres: 210 }]);
 });
+
+test("never sent to a change after the last train has gone", (t) => {
+  const from = idx("Fullerton", "Red"), to = idx("35th-Bronzeville-IIT", "G"), at = (h, m) => fromChicago(2027, 1, 13, h, m);
+  const green = (r) => r.some((x) => x.legs.some((l) => l.pattern.line === "G"));
+  assert.ok(green(findRoutes(net, from, to, at(0, 40)))); // the last Green Line trains leave Roosevelt after 1:20
+  assert.deepEqual(findRoutes(net, from, to, at(2, 15)), []); // none again until after 4
+  assert.ok(findRoutes(net, from, idx("Sox-35th", "Red"), at(2, 15)).length); // the Red Line runs all night
+  // At 1:00 the change works for a train leaving now, but not for one leaving at 1:35.
+  const routes = findRoutes(net, from, to, at(1, 0)), first = routes[0].legs[0];
+  const red = { run: "1", line: "Red", dest: "95th/Dan Ryan", destStation: null, stop: first.pattern.stops[first.from].stop, at: at(1, 35), scheduled: false, delayed: false };
+  assert.equal(answer(net, routes, [red], 0, at(1, 0), (x) => findRoutes(net, from, to, x)).kind, "none");
+  const t0 = performance.now(); for (let i = 0; i < 50; i++) findRoutes(net, from, to, RUSH + i * 60e3); t.diagnostic(`${((performance.now() - t0) / 50).toFixed(2)} ms a plan`);
+});
+
+const { findAddresses, readStreets, readAddress, looksLikeAddress } = await import("../lib/address.ts");
+const { placeAt, planKey, doorAt } = await import("../lib/start.ts");
+test("addresses are found where the city says they are", async () => {
+  const streets = readStreets(JSON.parse(await readFile(new URL("../public/addresses.json", import.meta.url), "utf8")));
+  const near = (q, lat, lng, m = 60) => { const [a] = findAddresses(streets, q), p = spotAt(lng, lat); assert.ok(a, q); const d = Math.hypot(a.x - p.x, a.y - p.y); assert.ok(d < m, `${q}: ${Math.round(d)} m out`); return a; };
+  const hq = near("3510 S Michigan Ave", 41.83070, -87.62340); // police headquarters, from the city's own list
+  near("3510 south michigan avenue, Chicago, IL 60653", 41.83070, -87.62340); near("3510 s mich", 41.83070, -87.62340);
+  near("3401 W. Foster Ave.", 41.97558, -87.71361); near("400 S State St", 41.8763, -87.6283, 90);
+  assert.equal(findAddresses(streets, "1200 w north ave")[0].label, "1200 W North Ave");
+  assert.equal(findAddresses(streets, "6000 N Broadway St")[0].label, "6000 N Broadway");
+  assert.deepEqual(findAddresses(streets, "99999 W Lake St"), []); assert.deepEqual(findAddresses(streets, "35"), []);
+  assert.ok(looksLikeAddress("35 e 35th") && !looksLikeAddress("35th") && !looksLikeAddress("95th/Dan"));
+  assert.deepEqual(readAddress(hq.id), hq); assert.equal(placeAt(net, hq.id).name, "3510 S Michigan Ave"); assert.equal(readAddress("nonsense"), null);
+});
+
+test("the walk from the station ends at the address, and reads in walking order", async () => {
+  const door = { id: "a", x: 539, y: -5452 }, sox = net.stations[net.byId.get(id("Sox-35th", "Red"))];
+  const back = (await walks(door, [sox], disk, true))[sox.id], out = (await walks(door, [sox], disk))[sox.id], end = back.line.at(-1);
+  assert.deepEqual(end, [door.x, door.y]); assert.equal(back.metres, out.metres);
+  assert.match(back.steps[0].text, /Head east on W 35th St/); assert.match(back.steps.at(-1).text, /Turn left onto S Michigan Ave/);
+  const direct = (await walks(sox, [door], disk)).a; // an address as the far end
+  assert.ok(Math.abs(direct.metres - out.metres) < 120, `${direct.metres} and ${out.metres}`);
+  const next = (await walks({ x: 539, y: -5452 }, [{ id: "b", x: 539, y: -5500 }], disk)).b; assert.ok(next.metres < 70, `${next.metres} m next door`);
+});
+
+test("the walk at the far end counts when choosing where to get off", () => {
+  const plan = (station, walk, min) => ({ start: { station: "s", walk: 5 }, end: { station, walk }, result: { kind: "go", option: { reach: RUSH + min * 60e3, route: { hassle: 0 } } } });
+  const far = plan("far", 13, 20), near = plan("near", 8, 37);
+  assert.equal(choose([near, far], null), far); assert.equal(planKey(far), "s>far"); assert.equal(doorAt(far), RUSH + 33 * 60e3);
+  assert.equal(choose([plan("far", 20, 20), plan("near", 3, 22)], null).end.station, "near");
+});

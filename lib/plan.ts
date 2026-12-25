@@ -14,18 +14,29 @@ const NOTHING: Avoid = { lines: new Map(), closed: new Set() };
 
 const CHANGE = 120, WALK_CHANGE = 300; // seconds to change trains: same station, or a walk to another one
 const MAX_LEGS = 3;
+const LAST = 5; // minutes in hand for a line's last train: a missed one leaves you stranded
+
+/** Seconds until trains call at this stop, going by the timetable: 0 while they run, Infinity when the last one has gone. */
+function opens(p: Pattern, stop: number, day: { kind: number; minute: number }[], after: number, hand: number) {
+  let best = Infinity;
+  for (const d of day) {
+    const w = p.hours[d.kind][stop], m = d.minute + after / 60;
+    for (let i = 0; i < w.length; i += 2) if (m + hand <= w[i + 1]) { best = Math.min(best, Math.max(0, w[i] - m) * 60); break; }
+  }
+  return best;
+}
 
 export const perHour = (p: Pattern, kind: number, hour: number) => p.freq[kind][hour];
 
-/** Best route for each different train you could board first. */
+/** Best route for each different train you could board first, setting off at `now`. */
 export function findRoutes(net: Network, from: number, to: number, now: number, avoid: Avoid = NOTHING): Route[] {
   const kind = dayKind(now, net.holidays), hour = chicago(now).hour;
-  const running = (p: Pattern) => Math.max(p.freq[kind][hour], p.freq[kind][(hour + 1) % 24]) > 0;
+  const c = chicago(now), minute = c.secs / 60, day = [{ kind, minute }, { kind: dayKind(now - 864e5, net.holidays), minute: minute + 1440 }]; // the small hours belong to yesterday's timetable too
   const wait = (p: Pattern) => Math.min(900, 1800 / Math.max(1, perHour(p, kind, hour)));
   const against = (p: Pattern) => avoid.lines.get(p.line) ?? 0;
   const routes: Route[] = [];
   for (const first of net.patterns) first.stops.forEach((s0, i0) => {
-    if (s0.station !== from || i0 === first.stops.length - 1 || !running(first)) return;
+    if (s0.station !== from || i0 === first.stops.length - 1 || opens(first, i0, day, 0, 0) > 3600) return;
     type Label = { t: number; hassle: number; legs: Leg[] };
     let frontier = new Map<number, Label>();
     let answer: Label | null = null;
@@ -48,16 +59,19 @@ export function findRoutes(net: Network, from: number, to: number, now: number, 
       }
       const next = new Map<number, Label>();
       for (const p of net.patterns) {
-        if (!running(p)) continue;
         for (let i = 0; i < p.stops.length - 1; i++) {
           const b = boards.get(p.stops[i].station);
           if (!b || b.legs[b.legs.length - 1].pattern === p) continue;
+          const real = b.t - b.hassle, shut = opens(p, i, day, real, LAST); // is there still a train to change to?
+          if (shut > 1200) continue;
+          const pause = Math.max(wait(p), shut);
           for (let j = i + 1, ride = 0; j < p.stops.length; j++) {
             ride += p.stops[j].leg;
             if (p.stops[j].station === from) break;
+            if (opens(p, j, day, real + shut + ride, 0) > 1200) continue; // the last ones may stop short
             // A change has to earn its place: it costs four minutes of hassle on top of the real time.
             const h = 240 + against(p);
-            reach(next, p.stops[j].station, { t: b.t + wait(p) + ride + h, hassle: b.hassle + h, legs: [...b.legs, { pattern: p, from: i, to: j, ride }] });
+            reach(next, p.stops[j].station, { t: b.t + pause + ride + h, hassle: b.hassle + h, legs: [...b.legs, { pattern: p, from: i, to: j, ride }] });
           }
         }
       }
@@ -71,6 +85,13 @@ export function findRoutes(net: Network, from: number, to: number, now: number, 
   // Troubled routes stay on the list: if nothing else is coming, a slow train beats no answer.
   const quickest = Math.min(...routes.map(usual));
   return routes.filter((r) => score(r) <= score(routes[0]) + 1200 || usual(r) <= quickest + 1200);
+}
+
+/** Are this route's changes still running for a train leaving at `at`? */
+export function holds(net: Network, r: Route, at: number) {
+  const c = chicago(at), minute = c.secs / 60, day = [{ kind: dayKind(at, net.holidays), minute }, { kind: dayKind(at - 864e5, net.holidays), minute: minute + 1440 }];
+  let t = r.legs[0].ride;
+  return r.legs.slice(1).every((l) => { t += CHANGE; const shut = opens(l.pattern, l.from, day, t, LAST); t += shut + l.ride; return shut <= 1200 && opens(l.pattern, l.to, day, t, 0) <= 1200; });
 }
 
 export type Option = { arrival: Arrival; route: Route; board: number; reach: number };
@@ -95,11 +116,12 @@ function serves(net: Network, a: Arrival, leg: Leg) {
 /** Minutes to spare on the platform. In a recording of live trains (24 Dec 2026), about 1 in 100 predictions had the train coming more than two minutes early. */
 export const SPARE = 2;
 
-export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number | null, now: number): Answer {
+export function answer(net: Network, routes: Route[], arrivals: Arrival[], walkMin: number | null, now: number, /** Plans again for a train leaving at `at`: late at night, the change that works now may not work then. */ replan?: (at: number) => Route[]): Answer {
   if (!routes.length) return { kind: "none", reason: "No trains run between these stations at this hour." };
   const options: Option[] = [];
   for (const a of arrivals) {
-    const route = routes.find((r) => serves(net, a, r.legs[0])); // routes come best first
+    let route = routes.find((r) => serves(net, a, r.legs[0])); // routes come best first
+    if (route && replan && a.at > now && !holds(net, route, a.at)) route = replan(a.at).find((r) => serves(net, a, r.legs[0]));
     if (route && a.at > now) options.push({ arrival: a, route, board: a.at, reach: a.at + route.total * 1000 });
   }
   const walk = (walkMin ?? 0) * 60e3, spare = walkMin === null ? 0 : SPARE * 60e3;

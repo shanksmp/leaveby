@@ -85,6 +85,8 @@ https://overpass-turbo.eu with `out tags geom` as JSON, then run
 - Walking directions (`lib/walk.ts`) are worked out in the browser from `public/walk/`: Chicago's streets and paths within walking distance of an 'L'
   station, cut into one-kilometre squares by `scripts/build-walk.mjs`. They come from OpenStreetMap, so those files are under the ODbL too. The page only
   fetches the squares around you, so the server can tell roughly which neighbourhood you're in, but never your position.
+- Addresses (`lib/address.ts`) are looked up in the browser in `public/addresses.json`, made by `scripts/build-addresses.mjs` from the City of Chicago's
+  street centre lines (data.cityofchicago.org, dataset pr57-gg9e, provided as is). Nothing typed is sent anywhere. Suburbs aren't included.
 - Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. The on-screen credit must stay. Track positions in `public/network.json`
   are adjusted using OpenStreetMap, so that file is shared under the ODbL.
 - Fonts: Big Shoulders and Instrument Sans (SIL Open Font License).

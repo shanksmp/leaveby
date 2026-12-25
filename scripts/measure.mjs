@@ -108,7 +108,7 @@ try {
   report.pixelRatio = await run("leaveby.map.getPixelRatio()");
   if (only === "look") { // every panel, one picture each
     const press = (label) => `[...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent).includes("${label}")).click()`;
-    const steps = { station: 'leaveby.ev.onStation("41220")', find: press("Find a station"), about: `document.querySelector(".source").click()`, howard: 'leaveby.ev.onStation("40900")', alerts: `document.querySelector(".source.warn, .about .link, .alert-row")?.click()`, edit: `${press("Close")}; setTimeout(() => ${press(arg("trip") ? "Change trip" : "Choose a station")}, 100)`, flat: `${press("Close")}; ${press("2D map")}` };
+    const steps = { station: 'leaveby.ev.onStation("41220")', find: press("Find a station"), about: `document.querySelector(".source").click()`, howard: 'leaveby.ev.onStation("40900")', alerts: `document.querySelector(".source.warn, .about .link, .alert-row")?.click()`, edit: `${press("Close")}; setTimeout(() => ${press(arg("trip") ? "Change trip" : "Plan a trip")}, 100)`, flat: `${press("Close")}; ${press("2D map")}` };
     for (const [name, js] of Object.entries(steps)) { await run(`void (() => { ${js} })()`); await wait(1900); await shot(`look-${name}`);
       if (name === "station") report.metresFromTappedStation = await run(`(()=>{const c=leaveby.map.getCenter(); return Math.round(Math.hypot((c.lng+87.652866)*82900,(c.lat-41.925051)*111200))})()`); }
   }

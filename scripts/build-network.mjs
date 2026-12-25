@@ -7,6 +7,7 @@
 import { createReadStream, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { toModel, toLngLat } from "../lib/geo.ts";
+import { serviceHours } from "./hours.mjs";
 
 const [gtfs, osmFile] = process.argv.slice(2);
 if (!gtfs || !osmFile) throw new Error("Usage: build-network.mjs <gtfs folder> <osm rail json>");
@@ -308,6 +309,8 @@ const freq = patterns.map((_, pi) => dayKinds.map((dow) => {
   return h;
 }));
 
+const hours = serviceHours(patterns.map((p) => p.stops.length), { services: calOut, profiles, trips: tripRows });
+
 // ---------- compact output ----------
 const d1 = (a) => a.map((v, i) => (i ? v - a[i - 1] : v));
 const q = (a, k) => d1(a.map((v) => Math.round(v * k)));
@@ -327,7 +330,7 @@ const out = {
       under: d1(p.level.map((l) => (l < 0 ? 1 : 0))), dup: d1(p.dup), lead: d1(p.lead),
       stops: p.stops.map((s, i) => [sIndex.get(parentOf(s.stop)), +s.stop, +p.marks[i].toFixed(2), i ? median(p.legs[i]) : 0]),
       loop: heads.includes("Loop") ? heads.lastIndexOf("Loop") : -1,
-      freq: freq[pi],
+      freq: freq[pi], hours: hours[pi],
     };
   }),
 };

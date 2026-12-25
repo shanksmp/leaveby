@@ -2,6 +2,7 @@
 import type { Network } from "./network";
 import type { Answer } from "./plan";
 import { toModel } from "./geo";
+import { readAddress } from "./address";
 
 /** Metres east and north of the Loop. Worked out on the device and never sent anywhere. */
 export type Spot = { x: number; y: number };
@@ -13,14 +14,21 @@ export const FAR = 30, CLOSE = 10; // minutes: too far to suggest walking to; cl
 
 export const spotAt = (lng: number, lat: number): Spot => { const [x, y] = toModel(lng, lat); return { x, y }; };
 
+/** A station or an address, by its id. */
+export function placeAt(net: Network, id: string): { id: string; name: string; x: number; y: number } {
+  const i = net.byId.get(id); if (i !== undefined) return net.stations[i];
+  const a = readAddress(id); if (!a) throw new Error(`No such place: ${id}`);
+  return { ...a, name: a.label };
+}
+
 /** Chicago's streets run north-south and east-west, so the way there is along one and then the other. */
 export function walkTo(net: Network, spot: Spot, id: string): number {
-  const s = net.stations[net.byId.get(id)!];
+  const s = placeAt(net, id);
   return Math.ceil((Math.abs(s.x - spot.x) + Math.abs(s.y - spot.y)) / PACE) + PLATFORM;
 }
 
 /** The nearest station, plus up to two others not much further away that offer a line the nearer ones don't. */
-export function starts(net: Network, spot: Spot, to: string): Start[] {
+export function starts(net: Network, spot: Spot, to: string | null): Start[] {
   const near = net.stations.filter((s) => s.id !== to).map((s) => ({ s, walk: walkTo(net, spot, s.id) }))
     .filter((n) => n.walk <= FAR).sort((a, b) => a.walk - b.walk);
   const lines = new Set<string>(), out: Start[] = [];
@@ -33,11 +41,15 @@ export function starts(net: Network, spot: Spot, to: string): Start[] {
   return out;
 }
 
-/** The start that gets you there first. Sticks with the one on screen unless another is clearly better, so the answer doesn't flicker. */
-export function choose<T extends { start: Start; result: Answer | null }>(plans: T[], keep: string | null): T | undefined {
+export type Plan = { start: Start; /** Where to get off for an address, and the walk from there. */ end?: Start | null; result: Answer | null };
+export const planKey = (p: Plan) => (p.end ? `${p.start.station}>${p.end.station}` : p.start.station);
+/** When you'd be at the door, walk included. */
+export const doorAt = (p: Plan) => (p.result?.kind === "go" ? p.result.option.reach + (p.end?.walk ?? 0) * 60e3 : Infinity);
+/** The plan that gets you there first. Sticks with the one on screen unless another is clearly better, so the answer doesn't flicker. */
+export function choose<T extends Plan>(plans: T[], keep: string | null): T | undefined {
   // Two minutes of walking have to save at least one minute of travel.
-  const cost = (p: T) => (p.result?.kind === "go" ? p.result.option.reach + p.result.option.route.hassle * 1000 + (p.start.walk ?? 0) * 30e3 : Infinity);
+  const cost = (p: T) => (p.result?.kind === "go" ? doorAt(p) + p.result.option.route.hassle * 1000 + ((p.start.walk ?? 0) + (p.end?.walk ?? 0)) * 30e3 : Infinity);
   const best = plans.reduce<T | undefined>((a, b) => (a && cost(a) <= cost(b) ? a : b), undefined);
-  const kept = plans.find((p) => p.start.station === keep);
+  const kept = plans.find((p) => planKey(p) === keep);
   return kept && best && cost(kept) < Infinity && cost(kept) - cost(best) < 120e3 ? kept : best;
 }

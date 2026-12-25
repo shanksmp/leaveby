@@ -2,9 +2,9 @@ import { chicago } from "./chicago";
 import type { Network } from "./network";
 import { CLOSE, walkTo, type Spot } from "./start";
 
-/** Shortcuts, both optional. Each is just a station. */
+/** Shortcuts, both optional. Each is a station or an address. */
 export type Places = { home: string | null; work: string | null };
-/** The trip on screen. Starts from a station, or from wherever you are. */
+/** The trip on screen, between stations or addresses, or from wherever you are. */
 export type Going = { to: string; from: string | "here" };
 
 const PLACES = "leaveby.places.v1", GOING = "leaveby.going.v1";

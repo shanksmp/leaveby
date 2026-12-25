@@ -20,6 +20,8 @@ export type Pattern = {
   loop: number;
   /** Trains per hour: [weekday, Saturday, Sunday][hour]. */
   freq: number[][];
+  /** When trains call: [weekday, Saturday, Sunday][stop], as first, last, first, last... in minutes after midnight, past 1440 for the small hours. */
+  hours: number[][][];
 };
 export type Network = {
   stations: Station[]; byId: Map<string, number>; patterns: Pattern[];
@@ -27,7 +29,7 @@ export type Network = {
 };
 
 type RawPattern = {
-  line: string; dest: string; n: number; len: number; loop: number; freq: number[][]; stops: number[][];
+  line: string; dest: string; n: number; len: number; loop: number; freq: number[][]; hours: number[][][]; stops: number[][];
 } & Record<"x" | "y" | "z" | "slot" | "count" | "wide" | "under" | "dup" | "lead", number[]>;
 export type RawNetwork = {
   step: number; stations: Station[]; walks: number[][]; holidays: Record<string, number>; patterns: RawPattern[];
@@ -40,7 +42,7 @@ export function decodeNetwork(raw: RawNetwork): Network {
   const patterns = raw.patterns.map((p, index): Pattern => {
     const step = p.len / (p.n - 1);
     return {
-      index, line: p.line as LineId, dest: p.dest, n: p.n, step, len: p.len, loop: p.loop, freq: p.freq,
+      index, line: p.line as LineId, dest: p.dest, n: p.n, step, len: p.len, loop: p.loop, freq: p.freq, hours: p.hours,
       x: tenths(undelta(p.x)), y: tenths(undelta(p.y)), z: tenths(p.z),
       slot: tenths(p.slot), count: tenths(p.count), wide: tenths(p.wide),
       under: Uint8Array.from(undelta(p.under)), dup: Uint8Array.from(undelta(p.dup)), lead: Uint8Array.from(undelta(p.lead)),

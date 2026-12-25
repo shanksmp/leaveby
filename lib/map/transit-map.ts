@@ -242,20 +242,27 @@ export class TransitMap {
     if (!this.me) { const el = document.createElement("div"); el.className = "me"; el.setAttribute("aria-label", "You are here"); this.me = new Marker({ element: el }); }
     this.me.setLngLat(toLngLat(at.x, at.y)).addTo(this.map);
   }
-  private way: [number, number][] | null = null;
-  /** The way on foot, drawn as a blue line. */
-  setWalk(line: [number, number][] | null) {
-    this.way = line;
-    (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: line ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } }] : [] });
+  private flag: Marker | null = null;
+  /** The pin at the address you're going to. */
+  setGoal(at: { x: number; y: number; name: string } | null) {
+    this.flag?.remove(); this.flag = null; if (!at) return;
+    const el = document.createElement("div"); el.className = "goal"; el.setAttribute("aria-label", `Going to ${at.name}`);
+    this.flag = new Marker({ element: el, anchor: "bottom-left" }).setLngLat(toLngLat(at.x, at.y)).addTo(this.map);
+  }
+  private way: [number, number][][] = [];
+  /** The ways on foot, drawn as blue lines: to the train and, for an address, from it. */
+  setWalk(lines: [number, number][][]) {
+    this.way = lines;
+    (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: lines.map((line) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } })) });
   }
   /** Shows the whole walk, from above enough to follow it. */
   toWalk(line: [number, number][]) {
     const all = line.map(([x, y]) => toLngLat(x, y)), lng = all.map((p) => p[0]), lat = all.map((p) => p[1]), p = this.opt.padding;
     const bearing = this.opt.flat ? 0 : this.map.getBearing(), pitch = this.opt.flat ? 0 : 40, edge = innerWidth < 720 ? 45 : 90;
     const free = Math.max(160, innerHeight - p.top - p.bottom), side = Math.min(edge, free / 5);
-    // The camera already allows for the panel, so only the margin is asked for here.
+    // The camera already allows for the panel, so only the margin is asked for here, with more on the right for the buttons.
     this.map.setPadding(p);
-    const cam = this.map.cameraForBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: side, bearing, pitch, maxZoom: 16.6 });
+    const cam = this.map.cameraForBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: { top: side, bottom: side + 24, left: side, right: side + (innerWidth < 720 ? 50 : 30) }, bearing, pitch, maxZoom: 16.6 });
     if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }); }
   }
   zoomBy(d: number) {

@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#e6eaea" };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  preload("/network.json", { as: "fetch", crossOrigin: "anonymous" });
+  preload("/network.json?v=2", { as: "fetch", crossOrigin: "anonymous" });
   preconnect("https://tiles.openfreemap.org", { crossOrigin: "anonymous" });
   return (
     <html lang="en" className={`${display.variable} ${text.variable}`}>

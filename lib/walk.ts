@@ -12,12 +12,12 @@ const PACE = 80, PLATFORM = 1; // as in start.ts
 type Edge = { to: string; len: number; name: string; pts: [number, number][] };
 export class Streets {
   readonly links = new Map<string, Edge[]>();
-  private list: { a: string; b: string; name: string; pts: [number, number][] }[] = [];
+  private list: { name: string; pts: [number, number][] }[] = [];
   add(s: Square) {
     for (const f of s.e) {
       const pts: [number, number][] = []; let x = 0, y = 0;
       for (let i = 1; i < f.length; i += 2) { x += f[i]; y += f[i + 1]; pts.push([x / UNIT, y / UNIT]); }
-      this.join(pts, s.n[f[0]]); this.list.push({ a: key(pts[0]), b: key(pts[pts.length - 1]), name: s.n[f[0]], pts });
+      this.join(pts, s.n[f[0]]); this.list.push({ name: s.n[f[0]], pts });
     }
   }
   private join(pts: [number, number][], name: string) {
@@ -26,17 +26,30 @@ export class Streets {
   }
   private link(a: string, e: Edge) { const l = this.links.get(a); if (l) l.push(e); else this.links.set(a, [e]); }
 
-  /** Shortest walk from `spot` to each set of doors. */
-  ways(spot: Spot, targets: Record<string, [number, number][]>): Record<string, Walk> {
-    const here: [number, number] = [spot.x, spot.y]; let best = Infinity, on: { pts: [number, number][]; name: string; i: number; p: [number, number] } | null = null;
+  private nearest(here: [number, number]) {
+    let best = Infinity, on: { pts: [number, number][]; name: string; i: number; p: [number, number] } | null = null;
     for (const e of this.list) for (let i = 1; i < e.pts.length; i++) {
       const [a, b] = [e.pts[i - 1], e.pts[i]], dx = b[0] - a[0], dy = b[1] - a[1], u = Math.max(0, Math.min(1, ((here[0] - a[0]) * dx + (here[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
       const p: [number, number] = [a[0] + u * dx, a[1] + u * dy], d = Math.hypot(p[0] - here[0], p[1] - here[1]);
       if (d < best) { best = d; on = { pts: e.pts, name: e.name, i, p }; }
     }
-    if (!on || best > 400) return {};
+    return on && best <= 400 ? { ...on, best } : null;
+  }
+  /** Puts a point on the nearest street, so walks can end at an address as well as at a station's doors. */
+  pin(spot: Spot): [number, number][] {
+    const on = this.nearest([spot.x, spot.y]); if (!on) return [];
+    const p: [number, number] = [Math.round(on.p[0] * UNIT) / UNIT, Math.round(on.p[1] * UNIT) / UNIT], halves = [[...on.pts.slice(0, on.i), p], [p, ...on.pts.slice(on.i)]];
+    this.list = this.list.filter((e) => e.pts !== on.pts);
+    for (const pts of halves) { this.join(pts, on.name); this.list.push({ name: on.name, pts }); }
+    return [[p[0] * UNIT, p[1] * UNIT]];
+  }
+
+  /** Shortest walk from `spot` to each set of doors, or with `back`, from the doors to `spot`. */
+  ways(spot: Spot, targets: Record<string, [number, number][]>, back = false): Record<string, Walk> {
+    const here: [number, number] = [spot.x, spot.y], on = this.nearest(here);
+    if (!on) return {};
     // Two ways to set off: each end of the stretch we're standing on.
-    const { pts, i, p, name } = on, starts = [[p, ...pts.slice(i)], [p, ...pts.slice(0, i).reverse()]] as [number, number][][];
+    const { pts, i, p, name, best } = on, starts = [[p, ...pts.slice(i)], [p, ...pts.slice(0, i).reverse()]] as [number, number][][];
     const cost = new Map<string, number>(), from = new Map<string, { prev: string | null; e: Edge }>(), heap = new Heap();
     for (const s of starts) { const to = key(s[s.length - 1]), len = length(s); if (len < (cost.get(to) ?? Infinity)) { cost.set(to, len); from.set(to, { prev: null, e: { to, len, name, pts: s } }); heap.push(len, to); } }
     const want = new Map<string, string[]>(); for (const [id, doors] of Object.entries(targets)) for (const d of doors) { const k = key([d[0] / UNIT, d[1] / UNIT]); want.set(k, [...(want.get(k) ?? []), id]); }
@@ -46,7 +59,8 @@ export class Streets {
       for (const id of want.get(k) ?? []) if (left.delete(id)) {
         const edges: Edge[] = []; for (let at: string | null = k; at;) { const f: { prev: string | null; e: Edge } = from.get(at)!; edges.unshift(f.e); at = f.prev; }
         const metres = c + best;
-        out[id] = { metres: Math.round(metres), minutes: Math.ceil(metres / PACE) + PLATFORM, line: [here, ...edges.flatMap((e, n) => (n ? e.pts.slice(1) : e.pts))], steps: steps(edges) };
+        const line = [here, ...edges.flatMap((e, n) => (n ? e.pts.slice(1) : e.pts))], turned = back ? edges.reverse().map((e) => ({ ...e, pts: [...e.pts].reverse() })) : edges;
+        out[id] = { metres: Math.round(metres), minutes: Math.ceil(metres / PACE) + PLATFORM, line: back ? line.reverse() : line, steps: steps(turned) };
       }
       for (const e of this.links.get(k) ?? []) { const t = c + e.len; if (t < (cost.get(e.to) ?? Infinity)) { cost.set(e.to, t); from.set(e.to, { prev: k, e }); heap.push(t, e.to); } }
     }
@@ -94,8 +108,8 @@ export type Loader = (file: string) => Promise<unknown>;
 const web: Loader = async (file) => { const r = await fetch(`/walk/${file}`, { signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error(`walk ${r.status}`); return r.json(); };
 let index: Promise<Index> | null = null; const squares = new Map<string, Promise<Square>>();
 
-/** The way on foot to each station that can be reached. Throws if the street map can't be loaded. */
-export async function walks(spot: Spot, stations: { id: string; x: number; y: number }[], load: Loader = web): Promise<Record<string, Walk>> {
+/** The way on foot to each station or address that can be reached, or with `back`, from each of them. Throws if the street map can't be loaded. */
+export async function walks(spot: Spot, stations: { id: string; x: number; y: number }[], load: Loader = web, back = false): Promise<Record<string, Walk>> {
   if (!stations.length) return {};
   index ??= (load("index.json") as Promise<Index>).catch((e) => { index = null; throw e; });
   const { tiles, doors } = await index, have = new Set(tiles), xs = [spot.x, ...stations.map((s) => s.x)], ys = [spot.y, ...stations.map((s) => s.y)], need: string[] = [];
@@ -103,5 +117,5 @@ export async function walks(spot: Spot, stations: { id: string; x: number; y: nu
     for (let y = Math.floor((Math.min(...ys) - MARGIN) / SIDE); y <= Math.floor((Math.max(...ys) + MARGIN) / SIDE); y++) if (have.has(`${x}_${y}`)) need.push(`${x}_${y}`);
   const got = await Promise.all(need.map((k) => { let p = squares.get(k); if (!p) { p = (load(`${k}.json`) as Promise<Square>).catch((e) => { squares.delete(k); throw e; }); squares.set(k, p); } return p; }));
   const streets = new Streets(); got.forEach((s) => streets.add(s));
-  return streets.ways(spot, Object.fromEntries(stations.map((s) => [s.id, doors[s.id] ?? []])));
+  return streets.ways(spot, Object.fromEntries(stations.map((s) => [s.id, doors[s.id] ?? streets.pin(s)])), back);
 }
