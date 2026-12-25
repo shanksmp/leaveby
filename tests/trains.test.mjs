@@ -279,7 +279,8 @@ test("the best start wins, and doesn't flicker", () => {
   assert.equal(choose([plan("a", 3, 30), plan("b", 9, 20)], null).start.station, "b"); // ten minutes sooner is worth six more on foot
   assert.equal(choose([plan("a", 3, 21), plan("b", 9, 20)], null).start.station, "a");
   assert.equal(choose([plan("a", 3, 24), plan("b", 3, 23)], "a").start.station, "a");
-  assert.equal(choose([plan("a", 3, null), plan("b", 9, 20)], "a").start.station, "b");
+  assert.equal(choose([plan("a", 3, null), plan("b", 9, 20)], "a").start.station, "a"); // still loading
+  assert.equal(choose([{ start: { station: "a", walk: 3 }, result: { kind: "none", reason: "" } }, plan("b", 9, 20)], "a").start.station, "b"); // nothing to catch
   assert.equal(choose([], null), undefined);
 });
 
@@ -410,4 +411,26 @@ test("no two stations look the same, and lines can be searched by their full nam
   for (const l of ["Blue", "Red", "Brown"]) assert.deepEqual(names(`${l} Line`), names(l)); assert.ok(names("Blue Line").length === 33);
   assert.equal(placeAt(net, "40980").name, "Harlem (Forest Park branch)");
   assert.ok(looksLikeAddress("999999 S Wacker Dr"));
+});
+
+const { better } = await import("../lib/start.ts");
+test("the station never changes by itself while trains keep leaving, and a faster way is offered instead", () => {
+  const o = net.byId.get(id("O'Hare", "Blue")), spots = [["Quincy", "Org", 6], ["Clinton", "Blue", 9]], runs = { Quincy: ["Org", 6, 1], Clinton: ["Blue", 7, 4] };
+  let key = null, offered = 0, switched = 0; const first = new Set();
+  for (let now = RUSH; now < RUSH + 45 * 60e3; now += 20e3) {
+    const plans = spots.map(([n, line, walk]) => {
+      const st = net.byId.get(id(n, line)), routes = findRoutes(net, st, o, RUSH), leg = routes.find((r) => r.legs[0].pattern.line === line).legs[0], [, every, off] = runs[n];
+      const arrivals = Array.from({ length: 20 }, (_, i) => ({ line, run: String(i), at: RUSH + (off + i * every) * 60e3, stop: leg.pattern.stops[leg.from].stop, dest: "", destStation: null, scheduled: false, delayed: false })).filter((a) => a.at > now);
+      return { start: { station: net.stations[st].id, walk }, result: answer(net, routes, arrivals, walk, now) };
+    });
+    const free = choose(plans, null), pick = choose(plans, key), tip = better(plans, pick);
+    first.add(free.start.station); if (key && planKey(pick) !== key) switched++; key = planKey(pick);
+    if (tip) { offered++; assert.notEqual(tip.plan.start.station, pick.start.station); assert.ok(doorAt(tip.plan) <= doorAt(pick) - 120e3); }
+  }
+  assert.equal(first.size, 2, "the best station does change over time"); assert.equal(switched, 0); assert.ok(offered > 0);
+});
+test("the station you're walking to stays on the list", () => {
+  const to = id("O'Hare", "Blue"), quincy = net.stations[net.byId.get(id("Quincy", "Org"))];
+  for (let d = 0; d <= 500; d += 50) assert.ok(starts(net, { x: quincy.x - d, y: quincy.y }, to, quincy.id).some((s) => s.station === quincy.id), `${d} m`);
+  assert.ok(!starts(net, net.stations[net.byId.get(id("Howard", "Red"))], to, quincy.id).some((s) => s.station === quincy.id)); // somewhere else entirely
 });

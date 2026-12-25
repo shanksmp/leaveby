@@ -113,6 +113,7 @@ h2 { font-size: 25px; line-height: 1.05; font-weight: 700; text-wrap: balance; }
 .shortcuts { display: flex; gap: 8px; } .shortcuts button { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; background: #e7eded; } .shortcuts button:hover { background: var(--sky); }
 .shortcuts b, .shortcuts span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .shortcuts span { font-size: 13px; color: var(--ink-2); }
 .start .shortcuts { margin-top: 10px; } .start .shortcuts button { background: #2a414d; } .start .shortcuts button:hover { background: #38505c; } .start .shortcuts span { color: #b9c8ce; }
+.other { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #2a414d; font-size: 14px; line-height: 1.35; } .other span { flex: 1; } .other .link { color: #fff; padding: 10px 2px; font-weight: 600; }
 .keep { margin-top: 8px; font-size: 14px; color: #b9c8ce; } .keep .link { color: #fff; padding: 6px 2px; }
 .me { width: 18px; height: 18px; border-radius: 50%; background: #0b6fa4; border: 3px solid #fff; box-shadow: 0 1px 5px rgb(19 34 42 / .5); pointer-events: none; }
 .goal { width: 22px; height: 22px; border-radius: 50% 50% 50% 0; background: var(--ink); border: 3px solid #fff; box-shadow: 0 1px 5px rgb(19 34 42 / .5); pointer-events: none; } .goal::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
