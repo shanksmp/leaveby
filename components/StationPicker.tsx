@@ -37,8 +37,13 @@ export default function StationPicker({ net, label, value, onPick, autoFocus, hi
   useEffect(() => {
     let wait = 0;
     const down = () => { pressed.current = true; clearTimeout(wait); };
-    const done = () => { pressed.current = false; clearTimeout(wait); if (leaving.current) flushSync(() => last.current()); };
-    const up = () => { wait = window.setTimeout(done, 400); }; // a drag, or a press that never became a click
+    const done = (e?: Event) => {
+      pressed.current = false; clearTimeout(wait);
+      // iPhones leave the text box before they report the tap. A tap on a choice must reach it, so the list may not close first.
+      if (e && list.current?.contains(e.target as Node) && (e.target as Element).closest("[role=option]")) { leaving.current = false; return; }
+      if (leaving.current) flushSync(() => last.current());
+    };
+    const up = () => { wait = window.setTimeout(() => done(), 400); }; // a drag, or a press that never became a click
     addEventListener("pointerdown", down, true); addEventListener("click", done, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
     return () => { clearTimeout(wait); removeEventListener("pointerdown", down, true); removeEventListener("click", done, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); };
   }, []);
