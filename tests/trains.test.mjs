@@ -535,3 +535,16 @@ test("the simple map has every line, passing every station", async () => {
   assert.equal(new Set(all.map((s) => s.color)).size, 8); assert.ok(all.some((s) => s.under) && all.some((s) => !s.under));
   for (const s of net.stations) assert.ok(Math.min(...all.flatMap((l) => l.points.map(([x, y]) => Math.hypot(x - s.x, y - s.y)))) < 60, s.name);
 });
+
+test("a flood of station requests can't use up the day's calls to CTA", async () => {
+  const { allowance } = await import("../lib/server/budget.ts"), may = allowance(1500, 24); let asked = 0;
+  for (let s = 0; s < 86400; s++) for (let k = 0; k < 7; k++) if (may(RUSH + s * 1000)) asked++; // all 143 stations every 20 seconds, all day
+  const map = 86400 / 18; assert.ok(asked + map < 45_000, `${asked}`);
+  assert.ok(may(RUSH + 86400e3 + 60e3), "works again a minute later");
+  const calm = allowance(1500, 24); for (let s = 0; s < 3600; s += 20) for (let k = 0; k < 8; k++) assert.ok(calm(RUSH + s * 1000), "ordinary use is never refused");
+});
+test("requests with made-up extras are turned away", async () => {
+  const { only } = await import("../lib/server/query.ts"), at = "https://x.test/api/a";
+  assert.equal(only(at), ""); assert.equal(only(`${at}?r=1`), null); assert.equal(only(`${at}?station=40380`, "station"), "40380");
+  for (const q of ["?station=40380&r=1", "?r=1&station=40380", "?station=40380&station=40380", "?station=%340380", "?station=40380&"]) assert.equal(only(at + q, "station"), null, q);
+});
