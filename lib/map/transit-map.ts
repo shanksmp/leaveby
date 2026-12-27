@@ -396,12 +396,14 @@ export class TransitMap {
       }
     };
     const up = (e: PointerEvent) => { down.delete(e.pointerId); };
-    // Trackpads: two fingers sideways turn the map, up and down zoom. A swipe keeps the job it started with, so neither creeps into the other.
-    let swiped = 0, sideways = false;
+    // Trackpads: two fingers sideways turn the map, up and down zoom. Judged by the last moments of movement, not the first
+    // touch, so a swipe may start crooked, and may follow a zoom that is still coasting. It takes a clear change to switch.
+    let swiped = 0, sideways = false, across = 0, along = 0;
     const wheel = (e: WheelEvent) => {
-      if (e.timeStamp - swiped > 160) sideways = !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY);
-      swiped = e.timeStamp;
-      if (sideways) { e.preventDefault(); e.stopPropagation(); this.look(e.deltaX * 0.25); }
+      const since = e.timeStamp - swiped, keep = since > 160 ? 0 : Math.exp(-since / 60), x = Math.abs(e.deltaX), y = Math.abs(e.deltaY); swiped = e.timeStamp;
+      across = across * keep + x; along = along * keep + y;
+      sideways = !e.ctrlKey && (keep && sideways ? across * 1.6 > along : across > along * (keep ? 1.3 : 1));
+      if (sideways) { e.preventDefault(); e.stopPropagation(); this.look(e.deltaX * 0.3); }
       else if (this.followId) { e.preventDefault(); this.zoomBy(-e.deltaY * 0.0035); }
     };
     // Safari on a Mac also reports twisting and pinching on a trackpad. On touch screens the fingers themselves are followed instead.

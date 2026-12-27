@@ -8,8 +8,8 @@ A 3D map of Chicago's 'L' that tells you when to leave. It shows live trains whe
 Open **https://leaveby-lac.vercel.app** on a phone or computer. There's nothing to install and no account.
 
 1. Press **Plan a trip**.
-2. Under **Going to**, type a place from the table and pick it from the list.
-3. Under **Starting from**, choose **Somewhere else** and type the other one. ("My location" only works in Chicago.)
+2. Under **Starting from**, choose **Somewhere else** and type a place from the table. ("My location" only works in Chicago.)
+3. Under **Going to**, type the other one and pick it from the list.
 4. Press **Find my train**.
 
 | Trip | Starting from | Going to |
