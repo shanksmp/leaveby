@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Big_Shoulders, Instrument_Sans } from "next/font/google";
 import { preconnect, preload } from "react-dom";
+import { Visits } from "@/components/Visits";
 import "./globals.css";
 
 const display = Big_Shoulders({ subsets: ["latin"], weight: ["700", "800"], variable: "--display" });
@@ -22,7 +23,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   preconnect("https://tiles.openfreemap.org", { crossOrigin: "anonymous" });
   return (
     <html lang="en" className={`${display.variable} ${text.variable}`}>
-      <body>{children}</body>
+      <body>{children}{process.env.VERCEL_ENV === "production" && <Visits />}</body>
     </html>
   );
 }

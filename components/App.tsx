@@ -320,6 +320,7 @@ export default function App() {
               : <p>These trains follow CTA&apos;s printed timetable, with a few late and missing ones made up to show the warnings. <b>Don&apos;t plan a real trip with them.</b></p>}
             {live && <button className="link" onClick={openAlerts}>See CTA service alerts</button>}
             <p className="fine">Data provided by Chicago Transit Authority. Independent project, not affiliated with or endorsed by CTA.</p>
+            <p className="fine">Visits are counted, without cookies, to see how many people use Leaveby and which sites and countries they come from. Your location and trips are never part of that.</p>
           </section>
         )}
         {view.kind === "alerts" && <AlertsPanel data={notices.data} failed={notices.failed} live={live} onClose={close} />}
