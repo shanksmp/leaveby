@@ -7,8 +7,9 @@ import { projectOnTrack, type Network, type TrackPoint } from "../network";
 import type { Snapshot, TrainReport } from "../types";
 import { CityLight, type Fx } from "./city-layer";
 import { RailLayer, type DrawnTrain } from "./rail-layer";
-import { stretches, trainSpot } from "./plain";
-import { mapStyle } from "./style";
+import { onPath, type Path, pieces } from "../journey";
+import { FADED, stretches, trainSpot } from "./plain";
+import { mapStyle, extrusion } from "./style";
 
 type Moving = DrawnTrain & { id: string; report: TrainReport; course: Course; v: number; goal: number; seen: number };
 export type MapEvents = {
@@ -18,6 +19,7 @@ export type MapEvents = {
 };
 export type Padding = { left: number; right: number; top: number; bottom: number };
 
+const NEAREST = 20.8; // close enough to look in at the windows
 const LOOP = { center: [-87.6315, 41.8815] as [number, number], zoom: 14.7, pitch: 60, bearing: -28 };
 export const trainId = (t: TrainReport) => `${t.line}-${t.run}`;
 const mark = (n: string) => { if (!performance.getEntriesByName(n).length) performance.mark(n); };
@@ -28,7 +30,6 @@ export class TransitMap {
   private trains = new Map<string, Moving>();
   private clockSkew = 0; private lastFrame = 0; private lastPaint = 0; private raf = 0;
   private followId: string | null = null; private follow = { zoom: 16.4, blend: 0, bearing: 0, aside: 0, pitch: 63 };
-  private spin = { hold: 0, left: 0, v: 0, last: 0 };
   private slowFrames = 0; private goodFrames = 0; private steadyFrames = 0; private capped = false; private ratio: number; private fullRatio = 1;
   private pt = {} as TrackPoint;
   private stopWatching: () => void = () => {};
@@ -41,7 +42,7 @@ export class TransitMap {
     this.rails = new RailLayer(net, this.light); this.rails.flat = this.light.flat = opt.flat;
     this.map = new MapView({
       container: el, style: mapStyle(), ...this.homeView(), attributionControl: false,
-      minZoom: 9.2, maxZoom: 18.5, maxPitch: 72, pixelRatio: this.ratio, fadeDuration: opt.calm ? 0 : 200,
+      minZoom: 9.2, maxZoom: NEAREST, maxPitch: 72, pixelRatio: this.ratio, fadeDuration: opt.calm ? 0 : 200,
       maxBounds: [[-88.35, 41.45], [-87.1, 42.35]], canvasContextAttributes: { antialias: true, powerPreference: "high-performance" },
       cancelPendingTileRequestsWhileZooming: true, refreshExpiredTiles: false,
     });
@@ -66,10 +67,11 @@ export class TransitMap {
       (map.getSource("stations") as GeoJSONSource).setData({
         type: "FeatureCollection",
         features: net.stations.map((s) => ({
-          type: "Feature", properties: { name: s.name, rank: 10 - s.lines.length }, geometry: { type: "Point", coordinates: toLngLat(s.x, s.y) },
+          type: "Feature", properties: { id: s.id, name: s.name, rank: 10 - s.lines.length }, geometry: { type: "Point", coordinates: toLngLat(s.x, s.y) },
         })),
       });
-      this.plainCity();
+      this.showTrip();
+      this.cutDown = false; this.plainCity();
       map.once("render", () => { mark("map-tracks"); this.ev.onReady(); });
       map.once("idle", () => mark("map-complete"));
     });
@@ -78,7 +80,7 @@ export class TransitMap {
     map.on("webglcontextrestored", () => { clearTimeout(gone); this.ev.onPicture(true); });
     map.on("error", (e) => console.warn("[map]", e.error?.message ?? e)); // a missing tile is not worth an alarm
     this.listen(el);
-    const tick = (now: number) => { this.raf = requestAnimationFrame(tick); this.turning(now); this.schedule(now); };
+    const tick = (now: number) => { this.raf = requestAnimationFrame(tick); this.schedule(now); };
     this.raf = requestAnimationFrame(tick);
   }
 
@@ -96,20 +98,42 @@ export class TransitMap {
     map.addLayer({ id: "lines-under", type: "line", source: "lines", filter: ["get", "under"], layout: { "line-join": "round" }, paint: { ...line, "line-dasharray": [2, 1] } }, "area-names");
     map.addLayer({ id: "station-dots", type: "circle", source: "stations", paint: { "circle-color": "#fff", "circle-stroke-color": "#1b2b33", "circle-radius": wide(0.9), "circle-stroke-width": 2 } }, "area-names");
     map.addLayer({ id: "train-dots", type: "circle", source: "trains", paint: { "circle-color": ["get", "color"], "circle-stroke-color": "#fff", "circle-radius": wide(1.8), "circle-stroke-width": 2 } }, "area-names");
+    map.addSource("trip", { type: "geojson", data: none });
+    for (const under of [false, true]) map.addLayer({ id: `trip-${under ? "under" : "above"}`, type: "line", source: "trip", filter: ["==", ["get", "under"], under], layout: { "line-join": "round", "line-cap": under ? "butt" : "round" }, paint: { "line-color": ["get", "color"], "line-width": wide(1.6), ...(under ? { "line-dasharray": [2, 0.7] } : {}) } }, "station-dots");
+    this.showTrip();
+  }
+  private trip: Path[] | null = null; private mine: ReturnType<typeof onPath> | null = null; private calls: string[] = [];
+  /** The stretch you'll ride, kept in full colour while the other lines fade. Null brings them all back. */
+  setTrip(trip: Path[] | null, calls: string[]) { this.trip = trip; this.mine = trip && onPath(trip); this.calls = calls; this.rails.setTrip(trip, calls); this.showTrip(); }
+  private showTrip() {
+    const map = this.map, { trip } = this; if (!this.styled || !map.getLayer("rails")) return;
+    const on = ["in", ["get", "id"], ["literal", this.calls]] as never, pick = (yes: unknown, no: unknown) => (trip ? ["case", on, yes, no] : yes) as never;
+    map.setPaintProperty("station-names", "text-opacity", pick(1, 0.45));
+    map.setLayoutProperty("station-names", "symbol-sort-key", (trip ? ["case", on, 0, ["get", "rank"]] : ["get", "rank"]) as never); // your stops get their names first
+    if (!map.getSource("lines")) return;
+    for (const l of ["lines-above", "lines-under"]) map.setPaintProperty(l, "line-color", trip ? FADED : ["get", "color"]);
+    map.setPaintProperty("station-dots", "circle-opacity", pick(1, 0.5)); map.setPaintProperty("station-dots", "circle-stroke-opacity", pick(1, 0.35));
+    (map.getSource("trip") as GeoJSONSource).setData({ type: "FeatureCollection", features: (trip ?? []).flatMap((p) => pieces(p)).map((s) => ({ type: "Feature", properties: { color: s.color, under: s.under }, geometry: { type: "LineString", coordinates: s.points.map(([x, y]) => toLngLat(x, y)) } })) });
   }
   private dotsAt = 0;
   private trainDots(now: number) {
     if (!this.rails.broken || now - this.dotsAt < 250) return;
     this.dotsAt = now;
-    (this.styled ? (this.map.getSource("trains") as GeoJSONSource | undefined) : undefined)?.setData({ type: "FeatureCollection", features: [...this.trains.values()].map((t) => ({ type: "Feature", properties: { color: LINES[t.line].color }, geometry: { type: "Point", coordinates: toLngLat(...trainSpot(t)) } })) });
+    (this.styled ? (this.map.getSource("trains") as GeoJSONSource | undefined) : undefined)?.setData({ type: "FeatureCollection", features: [...this.trains.values()].map((t) => ({ type: "Feature", properties: { color: !this.mine || this.mine(t) ? LINES[t.line].color : FADED }, geometry: { type: "Point", coordinates: toLngLat(...trainSpot(t)) } })) });
   }
   /** False while the graphics chip is resetting: the map library then has no layers to ask about. */
   private get styled() { return !!(this.map as { style?: unknown }).style; }
 
   /** MapLibre's own buildings are drawn only when ours are not. */
   private plainCity() {
-    if (this.styled && this.map.getLayer("buildings")) this.map.setPaintProperty("buildings", "fill-extrusion-opacity", this.light.on && this.light.ready ? 0 : 1);
+    if (!this.styled || !this.map.getLayer("buildings")) return;
+    const ours = this.light.on && this.light.ready;
+    this.map.setPaintProperty("buildings", "fill-extrusion-opacity", ours ? 0 : 1);
+    // Ours are cut down as they are drawn; theirs need telling, and only while they show.
+    const low = !ours && this.followId !== null; if (low === this.cutDown) return; this.cutDown = low;
+    this.map.setPaintProperty("buildings", "fill-extrusion-height", extrusion("render_height", low)); this.map.setPaintProperty("buildings", "fill-extrusion-base", extrusion("render_min_height", low));
   }
+  private cutDown = false;
   private setFx(level: Fx) { this.light.level = level; this.plainCity(); this.map.triggerRepaint(); }
 
   private homeView() {
@@ -122,7 +146,7 @@ export class TransitMap {
   // ---------- drawing only as often as the eye can tell ----------
   private schedule(now: number) {
     const { map } = this;
-    const steady = this.followId !== null || map.isMoving() || this.spin.v !== 0;
+    const steady = this.followId !== null || map.isMoving();
     if (steady) {
       const dt = now - this.lastPaint;
       if (this.lastPaint && dt < 250) { this.frameTimes.push(dt); if (this.frameTimes.length > 1200) this.frameTimes.splice(0, 600); this.govern(dt); }
@@ -229,8 +253,9 @@ export class TransitMap {
     this.followId = id && this.trains.has(id) ? id : null;
     const on = this.followId !== null, m = this.map;
     for (const h of [m.scrollZoom, m.dragPan, m.dragRotate, m.touchZoomRotate, m.touchPitch, m.doubleClickZoom]) if (on) h.disable(); else h.enable();
-    if (!on) { if (was) m.stop(); return; }
-    m.stop(); this.flight = null; this.follow = { zoom: innerWidth < 720 ? 16.5 : 17, blend: 0, bearing: m.getBearing(), aside: 0, pitch: 63 };
+    this.light.low = on && !this.opt.flat && "tracks"; this.plainCity();
+    if (!on) { if (was) { m.stop(); if (m.getZoom() > 17) this.go({ center: m.getCenter().toArray() as [number, number], zoom: 16.4, pitch: this.opt.flat ? 0 : 60 }); } return; }
+    m.stop(); this.flight = null; this.follow = { zoom: innerWidth < 720 ? 17.7 : 18.3, blend: 0, bearing: m.getBearing(), aside: 0, pitch: 60 };
     this.camera();
   }
   private camera() {
@@ -244,6 +269,7 @@ export class TransitMap {
       const f = this.follow; f.blend = this.opt.calm ? 1 : Math.min(1, f.blend + dt / 1.8);
       const e = f.blend < 0.5 ? 4 * f.blend ** 3 : 1 - (-2 * f.blend + 2) ** 3 / 2;
       const at = this.rails.trainPoint(t, t.s, this.rails.scales().track, this.pt), [lng, lat] = toLngLat(at.x, at.y);
+      if (!this.opt.flat) this.light.low = at.under ? "street" : "tracks"; // underground trains are drawn on the street above
       if (!this.opt.calm && !this.opt.flat) {
         // Look along the track from behind and to one side, turning slowly.
         const heading = (Math.atan2(at.dx, at.dy) * 180) / Math.PI - 32 + f.aside, turn = ((heading - f.bearing + 540) % 360) - 180;
@@ -290,7 +316,7 @@ export class TransitMap {
     this.way = lines; if (!this.styled) return;
     (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: lines.map((line) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } })) });
   }
-  /** Shows the whole walk, from above enough to follow it. */
+  /** Shows the whole of a walk or a ride, from above enough to follow it. */
   toWalk(line: [number, number][]) {
     const all = line.map(([x, y]) => toLngLat(x, y)), lng = all.map((p) => p[0]), lat = all.map((p) => p[1]), p = this.opt.padding;
     const bearing = this.opt.flat ? 0 : this.map.getBearing(), pitch = this.opt.flat ? 0 : 40, edge = innerWidth < 720 ? 45 : 90;
@@ -301,7 +327,7 @@ export class TransitMap {
     if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }); }
   }
   zoomBy(d: number) {
-    if (this.followId) this.follow.zoom = Math.max(13, Math.min(18, this.follow.zoom + d));
+    if (this.followId) this.follow.zoom = Math.max(13, Math.min(NEAREST, this.follow.zoom + d));
     else this.map.easeTo({ zoom: this.map.getZoom() + d, duration: this.opt.calm ? 0 : 260 });
   }
   // ---------- turning round ----------
@@ -309,20 +335,6 @@ export class TransitMap {
   private look(turn: number, tilt = 0) {
     if (this.followId) { const f = this.follow; f.aside += turn; f.bearing += turn; f.pitch = Math.max(25, Math.min(72, f.pitch + tilt)); return; }
     this.flight = null; this.map.jumpTo({ bearing: this.map.getBearing() + turn });
-  }
-  /** One tap: an eighth of a full turn. -1 left, 1 right. */
-  turnBy(way: number) { if (this.opt.calm) this.look(45 * way); else this.spin.left += 45 * way; }
-  /** While a turn button is held down; 0 when it is let go. */
-  turnHold(way: number) { this.spin.hold = way; if (way) this.spin.left = 0; }
-  private turning(now: number) {
-    const s = this.spin, dt = Math.min(0.05, (now - s.last) / 1000); s.last = now;
-    if (!s.hold && !s.left && !s.v) return;
-    const want = s.hold ? s.hold * 70 : Math.max(-170, Math.min(170, s.left * 7));
-    s.v += (want - s.v) * Math.min(1, dt * 12);
-    let step = s.v * dt;
-    if (!s.hold && s.left) { if (Math.abs(s.left) < 0.15 || Math.abs(step) > Math.abs(s.left)) { step = s.left; s.v = 0; } s.left -= step; }
-    else if (!s.hold && Math.abs(s.v) < 1) s.v = 0;
-    this.look(step);
   }
   setPadding(p: Padding) {
     const was = this.opt.padding; this.opt.padding = p;
@@ -345,6 +357,7 @@ export class TransitMap {
 
   /** What is under a finger or cursor: trains first, then stations. */
   private pick(x: number, y: number, reach: number) {
+    if (!this.rails.placed) return null;
     const track = this.rails.scales().track; let best = reach, hit: { train?: string; station?: string } | null = null;
     for (const t of this.trains.values()) {
       const at = this.rails.trainPoint(t, t.s, track, this.pt);
@@ -367,13 +380,15 @@ export class TransitMap {
       if (hit?.train) this.ev.onTrain(hit.train); else if (hit?.station) this.ev.onStation(hit.station); else this.ev.onEmpty();
     });
     const down = new Map<number, [number, number]>(); let checked = 0;
-    const apart = () => { const [a, b] = [...down.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-    const start = (e: PointerEvent) => { this.flight = null; this.spin.left = 0; down.set(e.pointerId, [e.clientX, e.clientY]); };
+    // How far apart two fingers are, and which way the line between them points, in degrees.
+    const pair = () => { const [a, b] = [...down.values()], x = b[0] - a[0], y = b[1] - a[1]; return { far: Math.max(1, Math.hypot(x, y)), way: (Math.atan2(y, x) * 180) / Math.PI }; };
+    const turned = (from: number, to: number) => ((to - from + 540) % 360) - 180;
+    const start = (e: PointerEvent) => { this.flight = null; down.set(e.pointerId, [e.clientX, e.clientY]); };
     const move = (e: PointerEvent) => {
       const from = down.get(e.pointerId);
-      if (from && this.followId) { // on a train: one finger looks around it, two fingers zoom
-        const was = down.size === 2 ? apart() : 0; down.set(e.pointerId, [e.clientX, e.clientY]);
-        if (was) this.zoomBy(Math.log2(Math.max(1, apart()) / Math.max(1, was))); else if (down.size === 1) this.look((from[0] - e.clientX) * 0.35, (from[1] - e.clientY) * 0.25);
+      if (from && this.followId) { // on a train: one finger looks around it, two fingers zoom and turn
+        const was = down.size === 2 ? pair() : null; down.set(e.pointerId, [e.clientX, e.clientY]);
+        if (was) { const is = pair(); this.zoomBy(Math.log2(is.far / was.far)); this.look(-turned(was.way, is.way)); } else if (down.size === 1) this.look((from[0] - e.clientX) * 0.35, (from[1] - e.clientY) * 0.25);
       }
       if (!down.size && e.pointerType === "mouse" && e.timeStamp - checked > 90) {
         checked = e.timeStamp; const r = el.getBoundingClientRect();
@@ -381,7 +396,23 @@ export class TransitMap {
       }
     };
     const up = (e: PointerEvent) => { down.delete(e.pointerId); };
-    const wheel = (e: WheelEvent) => { if (this.followId) { e.preventDefault(); this.zoomBy(-e.deltaY * 0.0035); } };
+    // Trackpads: two fingers sideways turn the map, up and down zoom. A swipe keeps the job it started with, so neither creeps into the other.
+    let swiped = 0, sideways = false;
+    const wheel = (e: WheelEvent) => {
+      if (e.timeStamp - swiped > 160) sideways = !e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      swiped = e.timeStamp;
+      if (sideways) { e.preventDefault(); e.stopPropagation(); this.look(e.deltaX * 0.25); }
+      else if (this.followId) { e.preventDefault(); this.zoomBy(-e.deltaY * 0.0035); }
+    };
+    // Safari on a Mac also reports twisting and pinching on a trackpad. On touch screens the fingers themselves are followed instead.
+    type Twist = Event & { rotation: number; scale: number }; let twist = { rotation: 0, scale: 1 };
+    const twisting = (e: Event) => {
+      e.preventDefault(); if (down.size) return;
+      const { rotation, scale } = e as Twist, by = Math.log2(scale / twist.scale);
+      if (e.type === "gesturechange") { this.look(twist.rotation - rotation); if (this.followId) this.zoomBy(by); else this.map.jumpTo({ zoom: this.map.getZoom() + by }); }
+      twist = { rotation, scale };
+    };
+    for (const kind of ["gesturestart", "gesturechange"]) canvas.addEventListener(kind, twisting, { passive: false });
     canvas.addEventListener("pointerdown", start); addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
     canvas.addEventListener("wheel", wheel, { passive: false });
     this.stopWatching = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up); };

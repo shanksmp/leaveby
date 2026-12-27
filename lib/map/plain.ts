@@ -4,6 +4,8 @@ import { type Network, type TrackPoint, trackPoint } from "../network";
 import { middle } from "../motion";
 import type { DrawnTrain } from "./rail-layer";
 
+/** Lines that aren't part of the trip on screen. */
+export const FADED = "#bcc6c9";
 /** A stretch of coloured line. `lane` is how many line widths it sits to the right, where lines share a track. */
 export type Stretch = { color: string; under: boolean; lane: number; points: [number, number][] };
 

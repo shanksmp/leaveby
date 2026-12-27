@@ -7,7 +7,7 @@ type Row = [string, string, string, string, ...number[][]];
 export type Street = { words: string[]; name: string; runs: number[][] };
 
 export function readAddress(id: PlaceId): Address | null {
-  const m = /^(-?\d+),(-?\d+),(.{3,80})$/.exec(id);
+  const m = /^(-?\d+),(-?\d+),(.{2,80})$/.exec(id);
   return m ? { id, label: m[3], x: +m[1], y: +m[2] } : null;
 }
 

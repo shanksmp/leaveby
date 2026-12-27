@@ -106,7 +106,7 @@ export type Answer =
     };
 
 /** Does this arriving train do the first leg of this route, and go far enough? */
-function serves(net: Network, a: Arrival, leg: Leg) {
+export function serves(net: Network, a: Arrival, leg: Leg) {
   const p = leg.pattern;
   if (a.line !== p.line || a.stop !== p.stops[leg.from].stop) return false;
   // Local and express Purple trains share platforms but not destinations.

@@ -1,5 +1,15 @@
 import type { StyleSpecification } from "maplibre-gl";
 
+/** Metres: lower than the tracks, high enough to still look like a city. */
+export const LOW = 6;
+/** Buildings start to sink at the first of these zooms and are down by the second, so nothing hides the trains up close. */
+export const SINK = [15, 16.4] as const;
+/** The same for the map library's own buildings. `down`: low at every zoom, as when riding a train. */
+export function extrusion(edge: "render_height" | "render_min_height", down: boolean) {
+  const full = ["coalesce", ["get", edge], edge === "render_height" ? 5 : 0], low = ["min", full, LOW];
+  return (down ? low : ["interpolate", ["linear"], ["zoom"], SINK[0], full, SINK[1], low]) as never;
+}
+
 // The city as an architect's plaster model: pale, quiet and unlabelled, so the only strong
 // colours on screen are the eight lines.
 export const PAPER = "#e6eaea";
@@ -58,8 +68,8 @@ export function mapStyle(): StyleSpecification {
         filter: ["!=", ["get", "hide_3d"], true],
         paint: {
           "fill-extrusion-color": ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 5], 0, "#eceeed", 60, "#f4f5f3", 250, "#fdfcf8"],
-          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 5],
-          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-height": extrusion("render_height", false),
+          "fill-extrusion-base": extrusion("render_min_height", false),
           "fill-extrusion-ambient-occlusion-wall-intensity": 0.35, "fill-extrusion-ambient-occlusion-wall-radius": 6,
           "fill-extrusion-opacity": 1,
         },

@@ -57,15 +57,17 @@ export function decodeNetwork(raw: RawNetwork): Network {
 
 export type TrackPoint = { x: number; y: number; z: number; dx: number; dy: number; wide: number; under: boolean };
 
-/** Position `s` metres along a pattern. Always a point on the track, never between tracks. */
+/** Position `s` metres along a pattern. A smooth curve through the samples, so bends stay round however close you look. */
 export function trackPoint(p: Pattern, s: number, out: TrackPoint): TrackPoint {
   const f = Math.max(0, Math.min(p.n - 1.0001, s / p.step)), i = Math.floor(f), u = f - i;
-  const x0 = p.x[i], y0 = p.y[i], x1 = p.x[i + 1], y1 = p.y[i + 1];
-  const l = Math.hypot(x1 - x0, y1 - y0) || 1;
-  out.x = x0 + (x1 - x0) * u; out.y = y0 + (y1 - y0) * u;
+  const h = i ? i - 1 : 0, k = i + 2 < p.n ? i + 2 : p.n - 1, v = u * u, w = v * u;
+  const a = (2 * v - u - w) / 2, b = (2 - 5 * v + 3 * w) / 2, c = (u + 4 * v - 3 * w) / 2, d = (w - v) / 2;
+  const da = (4 * u - 1 - 3 * v) / 2, db = (9 * v - 10 * u) / 2, dc = (1 + 8 * u - 9 * v) / 2, dd = (3 * v - 2 * u) / 2;
+  out.x = a * p.x[h] + b * p.x[i] + c * p.x[i + 1] + d * p.x[k]; out.y = a * p.y[h] + b * p.y[i] + c * p.y[i + 1] + d * p.y[k];
+  const tx = da * p.x[h] + db * p.x[i] + dc * p.x[i + 1] + dd * p.x[k], ty = da * p.y[h] + db * p.y[i] + dc * p.y[i + 1] + dd * p.y[k], l = Math.hypot(tx, ty) || 1;
   out.z = p.z[i] + (p.z[i + 1] - p.z[i]) * u;
   out.wide = p.wide[i] + (p.wide[i + 1] - p.wide[i]) * u;
-  out.dx = (x1 - x0) / l; out.dy = (y1 - y0) / l; out.under = p.under[i] === 1;
+  out.dx = tx / l; out.dy = ty / l; out.under = p.under[i] === 1;
   return out;
 }
 

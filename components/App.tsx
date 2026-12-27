@@ -7,14 +7,17 @@ import { decodeNetwork, type Network } from "@/lib/network";
 import { answer, findRoutes, via, type Answer, type Route } from "@/lib/plan";
 import { blind, Lost, missed, NOTHING, OLD, received, usable, type Feed } from "@/lib/fresh";
 import { better, choose, CLOSE, doorAt, placeAt, planKey, spotAt, starts, walkTo, type Spot, type Start } from "@/lib/start";
+import { LINES } from "@/lib/lines";
 import { readAddress } from "@/lib/address";
 import { walks, type Walk } from "@/lib/walk";
 import { likely, loadGoing, loadPlaces, saveGoing, savePlaces, type Going, type Places } from "@/lib/trip";
+import { boardAt, calledAt, loadTrip, pathOf, pieces, routeKey, saveTrip, steps, usedAt, type Trip } from "@/lib/journey";
 import { dodged, stationAlerts, toAvoid, tripAlerts } from "@/lib/alerts";
 import type { AlertList, Snapshot, StationArrivals } from "@/lib/types";
 import { AlertsPanel } from "./Alerts";
 import { StationBoard, TrainCard } from "./Boards";
 import CommuteSign from "./CommuteSign";
+import TripSteps from "./TripSteps";
 import WalkPanel from "./WalkPanel";
 import Closest from "./Closest";
 import PlainMap, { type PlainHandle } from "./PlainMap";
@@ -22,20 +25,7 @@ import StationPicker from "./StationPicker";
 import GoForm, { Shortcuts } from "./GoForm";
 import { Icon } from "./bits";
 
-/** Tap for an eighth of a turn, hold to keep turning. */
-function TurnButton({ way, map }: { way: -1 | 1; map: React.RefObject<TransitMap | null> }) {
-  const timer = useRef(0), held = useRef(false);
-  const stop = () => { clearTimeout(timer.current); map.current?.turnHold(0); };
-  return (
-    <button aria-label={way < 0 ? "Turn left" : "Turn right"} onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => { if (e.button) return; e.currentTarget.setPointerCapture(e.pointerId); held.current = false; timer.current = window.setTimeout(() => { held.current = true; map.current?.turnHold(way); }, 220); }}
-      onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onClick={() => { if (!held.current) map.current?.turnBy(way); held.current = false; }}>
-      <Icon name={way < 0 ? "left" : "right"} />
-    </button>
-  );
-}
-
-type View = { kind: "none" } | { kind: "plan" } | { kind: "find"; /** Straight to the closest stations. */ near?: boolean } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | { kind: "station"; id: string } | { kind: "train"; id: string };
+type View = { kind: "none" } | { kind: "plan"; /** Where to, when a place or station was picked first. */ to?: string } | { kind: "find"; /** Straight to the closest stations. */ near?: boolean } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | /** Phones: the map with the panel out of the way. */ { kind: "map" } | { kind: "station"; id: string } | { kind: "train"; id: string };
 const POLL = 20e3;
 
 async function getJson<T>(url: string): Promise<T> {
@@ -64,14 +54,12 @@ function usePoll(fn: (() => void) | null, every = POLL) {
 function useFeeds(ids: string[], now: number) {
   const key = [...new Set(ids)].join();
   const [feeds, set] = useState<Record<string, Feed>>({});
-  const load = useMemo(() => (key ? () => {
-    for (const id of key.split(",")) getJson<StationArrivals>(`/api/arrivals?station=${id}`).then(
-      (d) => set((s) => ({ ...s, [id]: received(s[id] ?? NOTHING, d, Date.now()) })),
-      (e: unknown) => set((s) => ({ ...s, [id]: missed(s[id] ?? NOTHING, e instanceof Lost ? e.why : "leaveby") })));
-  } : null), [key]);
+  const load = useMemo(() => (key ? () => Promise.all(key.split(",").map((id) => getJson<StationArrivals>(`/api/arrivals?station=${id}`).then(
+    (d) => { set((s) => ({ ...s, [id]: received(s[id] ?? NOTHING, d, Date.now()) })); return true; },
+    (e: unknown) => { set((s) => ({ ...s, [id]: missed(s[id] ?? NOTHING, e instanceof Lost ? e.why : "leaveby") })); return false; }))).then((ok) => ok.every(Boolean)) : null), [key]);
   usePoll(load);
   const at = (id: string) => usable(feeds[id] ?? NOTHING, now), list = key ? key.split(",") : [];
-  return { at, /** Every station has answered, or failed to. */ loaded: list.every((id) => { const f = at(id); return !!f.data || !!f.failed; }) };
+  return { at, /** Asks again now. False when something didn't answer. */ refresh: () => load?.() ?? Promise.resolve(true), /** Every station has answered, or failed to. */ loaded: list.every((id) => { const f = at(id); return !!f.data || !!f.failed; }) };
 }
 
 /** Asks the browser where we are. The answer stays in this page. */
@@ -91,8 +79,10 @@ export default function App() {
   /** Whose closest stations to show: where you are (no address), or an address. */
   const [near, setNear] = useState<{ spot: Spot; address: string | null } | "looking" | null>(null), [nearLost, setNearLost] = useState("");
   const plain = useRef<PlainHandle>(null);
+  /** The trip you've set off on, once you tap Start. */
+  const [trip, setTrip1] = useState<Trip | null>(null), setTrip = useCallback((t: Trip | null) => { setTrip1(t); saveTrip(t); }, []);
   const [now, setNow] = useState(0), [snapAt, setSnapAt] = useState(0);
-  const latest = useRef<{ snap: Snapshot | null; view: View; from: string | null; going: Going | null; spot: Spot | null }>({ snap, view, from: null, going, spot });
+  const latest = useRef<{ snap: Snapshot | null; view: View; from: string | null; going: Going | null; spot: Spot | null; trip: Trip | null }>({ snap, view, from: null, going, spot, trip });
 
   useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -101,7 +91,7 @@ export default function App() {
       if (!on) return;
       const n = decodeNetwork(raw);
       const valid = (id: string) => n.byId.has(id) || readAddress(id) !== null, p = loadPlaces(valid), g = loadGoing(valid);
-      setPlaces(p); setGoing(g); setNet(n);
+      setPlaces(p); setGoing(g); setNet(n); if (g) setTrip1(loadTrip(n, Date.now()));
       // Never ask for a location out of the blue. If it was allowed before, open straight on the likely trip.
       if (!g && p.home && p.work) navigator.permissions?.query({ name: "geolocation" }).then((s) => (s.state === "granted" ? locate() : null)).then((at) => {
         const to = at && on && !latest.current.going && latest.current.view.kind === "none" ? likely(n, p, at, Date.now()) : null;
@@ -145,10 +135,8 @@ export default function App() {
     return () => { gone = true; made?.destroy(); map.current = null; };
   }, [net, padding]);
 
-  const loadTrains = useMemo(() => () => {
-    getJson<Snapshot>("/api/trains").then((s) => { setSnap(s); setSnapAt(Date.now()); map.current?.setSnapshot(s); setNote((n) => (n.startsWith("Train positions") ? "" : n)); },
-      () => setNote("Train positions aren't updating right now. Trying again shortly."));
-  }, []);
+  const loadTrains = useMemo(() => () => getJson<Snapshot>("/api/trains").then((s) => { setSnap(s); setSnapAt(Date.now()); map.current?.setSnapshot(s); setNote((n) => (n.startsWith("Train positions") ? "" : n)); return true; },
+    () => { setNote("Train positions aren't updating right now. Trying again shortly."); return false; }), []);
   usePoll(loadTrains);
   const paused = snapAt > 0 && now - snapAt >= OLD; // the map has stopped hearing from us
 
@@ -159,13 +147,13 @@ export default function App() {
 
   // ---------- the trip ----------
   const to = going?.to ?? null, here = going?.from === "here";
-  const go = useCallback((g: Going | null) => { setGoing(g); saveGoing(g); setSpot(null); setLost(null); setView({ kind: "none" }); }, []);
+  const go = useCallback((g: Going | null) => { setGoing(g); saveGoing(g); setTrip(null); setSpot(null); setLost(null); setView({ kind: "none" }); }, [setTrip]);
   const seen = useRef(0);
   // Where you are is looked up when a trip needs it, then once a minute as you move.
   const find = useMemo(() => (here && net ? () => {
     locate().then((at) => { seen.current = Date.now(); setSpot(at); }, (e: Error) => {
       // One missed fix doesn't matter, but an old position would give a wrong answer.
-      if (latest.current.spot && Date.now() - seen.current < 180e3) return;
+      if (latest.current.trip || (latest.current.spot && Date.now() - seen.current < 180e3)) return; // on the way, tunnels are normal
       setSpot(null); setLost(e.message); setView({ kind: "plan" }); });
   } : null), [here, net, going]); // every new trip looks again, even when the last one also started from here
   usePoll(find, 60e3);
@@ -176,7 +164,7 @@ export default function App() {
   // Either end can be a station or an address. An address, like where you are, has stations around it to choose from.
   const origin = useMemo((): Spot | null => (here ? spot : from1 && net && !net.byId.has(from1) ? placeAt(net, from1) : null), [here, spot, from1, net]);
   const target = useMemo(() => (net && to && !net.byId.has(to) ? placeAt(net, to) : null), [net, to]);
-  const nearby = useMemo((): Start[] => (!net || !to || !from1 ? [] : net.byId.has(from1) ? [{ station: from1, walk: null }] : origin ? starts(net, origin, to, kept.current.key?.split(">")[0]) : []), [net, to, from1, origin, going]);
+  const nearby = useMemo((): Start[] => (!net || !to || !from1 ? [] : net.byId.has(from1) ? [{ station: from1, walk: null }] : origin ? starts(net, origin, to, trip?.start ?? kept.current.key?.split(">")[0]) : []), [net, to, from1, origin, going, trip?.start]);
   const around1 = useMemo((): Start[] | null => (net && target ? starts(net, target, null) : null), [net, target]);
   // The real way on foot, along streets and bridges. If the street map won't load, the straight-line guess stands in.
   const [foot, setFoot] = useState<{ going: Going; ways: Record<string, Walk>; last: Record<string, Walk> } | null>(null);
@@ -200,19 +188,22 @@ export default function App() {
   }))), [net, to, quarter, options, ends, avoid]);
   // Where you might change trains: the change on screen first, then the most promising ones. Two at most, to go easy on CTA.
   const hubs = [...kept.current.via, ...ways.flatMap((w) => w.routes.map((r) => ({ r, t: r.total + r.hassle + (w.start.walk ?? 0) * 60 }))).sort((a, b) => a.t - b.t).flatMap(({ r }) => via(net!, r))].filter((id, i, all) => all.indexOf(id) === i).slice(0, 2);
-  const arrivals = useFeeds([...options.map((s) => s.station), ...hubs], now);
+  // On the way, only the station of the step you're on, plus the plan until you've reached the first train.
+  const stage = trip && steps(trip)[trip.step], legNow = trip && stage ? (stage.kind === "ride" ? stage.leg : stage.to ? 0 : null) : null;
+  const boardNow = net && trip && legNow !== null ? boardAt(net, trip.route.legs[legNow]).id : null, setOff = trip && !(stage?.kind === "walk" && stage.to);
+  const arrivals = useFeeds([...(boardNow ? [boardNow] : []), ...(setOff ? [] : [...options.map((s) => s.station), ...hubs])], now);
   const due = Object.fromEntries(hubs.concat(options.map((s) => s.station)).flatMap((id) => { const d = arrivals.at(id).data; return d ? [[id, d.arrivals]] : []; }));
   const plans = ways.map((w) => { const d = arrivals.at(w.start.station).data; return { ...w, result: net && d && now ? answer(net, w.routes, d.arrivals, w.start.walk, now, w.replan, due) : null }; });
   // Compare once every station has answered, so the first reply doesn't win by default.
   const settled = arrivals.loaded || plans.some((p) => p.start.station === kept.current.key?.split(">")[0]);
-  const plan = settled ? choose(plans, kept.current.key) : undefined, from = plan?.start.station ?? options[0]?.station ?? null;
-  const planned = plan ? planKey(plan) : null, exit = plan?.end ?? null;
+  const plan = settled ? choose(plans, kept.current.key) : undefined, from = trip?.start ?? plan?.start.station ?? options[0]?.station ?? null;
+  const planned = plan ? planKey(plan) : null, exit: Start | null = trip ? trip.end ? { station: trip.end, walk: trip.after } : null : plan?.end ?? null;
   const hubKey = net && plan?.result?.kind === "go" ? via(net, plan.result.option.route).join() : "";
   useEffect(() => { if (planned) kept.current = { going, key: planned, via: hubKey ? hubKey.split(",") : [] }; }, [planned, going, hubKey]);
   const other = better(plans, plan);
-  latest.current = { snap, view, from, going, spot };
+  latest.current = { snap, view, from, going, spot, trip };
   const onFoot = net && to && origin && walked ? walked.ways[to]?.minutes ?? walkTo(net, origin, to) : null;
-  const beside = onFoot !== null && onFoot <= CLOSE;
+  const beside = !trip && onFoot !== null && onFoot <= CLOSE;
   const result: Answer | null = beside ? { kind: "none", reason: here ? `You're a ${onFoot} minute walk from ${placeAt(net!, to!).name}. No train needed.` : `It's a ${onFoot} minute walk. No train needed.` }
     : origin && !nearby.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${here ? "you" : placeAt(net!, from1!).name}. Change the trip to start from a station.` }
     : around1 && !around1.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${placeAt(net!, to!).name}.` } : plan?.result ?? null;
@@ -220,7 +211,7 @@ export default function App() {
   const before = plan && routes !== usual && net && now ? answer(net, usual, arrivals.at(plan.start.station).data?.arrivals ?? [], plan.start.walk, now, undefined, due) : null;
   const around = net && avoid && result?.kind === "go" && before?.kind === "go" ? dodged(net, before.option.route, result.option.route, alerts, avoid) : [];
   // With no train to catch, the best route still says which lines to look up.
-  const ridden = result?.kind === "go" ? result.option.route : routes[0];
+  const ridden = trip ? trip.route : result?.kind === "go" ? result.option.route : routes[0];
   const mineAlerts = net && ridden && !beside ? tripAlerts(net, ridden, alerts) : { trouble: [], elevators: [] };
   const goal = beside ? to : from, route = origin && goal ? walked?.ways[goal] ?? null : null, lastWalk = exit && !beside ? walked?.last[exit.station] ?? null : null;
   const parts = net ? [...(route && goal ? [{ from: null, to: placeAt(net, goal).name, walk: route }] : []), ...(lastWalk && exit && to ? [{ from: placeAt(net, exit.station).name, to: placeAt(net, to).name, walk: lastWalk }] : [])] : [];
@@ -228,21 +219,43 @@ export default function App() {
   const lists = plan ? [plan.start.station, ...(result?.kind === "go" ? hubKey.split(",").filter(Boolean) : [])].map(arrivals.at).filter((f, i) => !i || f.data) : [];
   const old = lists.some((f) => f.data && f.old), asOf = lists.reduce<number | null>((a, f) => (f.asOf === null ? a : a === null ? f.asOf : Math.min(a, f.asOf)), null);
   const lostTimes = plan && !beside ? blind(lists[0], result?.kind === "none") : null;
+  // The stretch to keep in colour. Plans are worked out afresh every second, so only a different route counts as a change.
+  const mapKey = ridden && to && !beside ? routeKey(ridden) : null;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const drawn = useMemo(() => (net && ridden && mapKey ? { route: ridden, path: pathOf(ridden), calls: calledAt(net, ridden), used: usedAt(net, ridden) } : null), [net, mapKey]);
+  const feet = useMemo(() => [route, lastWalk].flatMap((w) => (w ? [w.line] : [])), [route, lastWalk]);
+  const show = (points: [number, number][]) => { if (noMap) plain.current?.show(points); else map.current?.toWalk(points); };
+  const showTrip = () => { if (drawn) show([...drawn.path.flatMap((p) => pieces(p, 8).flatMap((x) => x.points)), ...feet.flat()]); };
+  const openMap = () => { if (innerWidth < 720) setView({ kind: "map" }); else showTrip(); };
+  const refresh = () => Promise.all([arrivals.refresh(), loadTrains()]).then((ok) => ok[0]);
+  const start = () => { if (plan && result?.kind === "go") setTrip({ route: result.option.route, start: plan.start.station, walk: plan.start.walk, end: plan.end?.station ?? null, after: plan.end?.walk ?? null, step: 0, since: Date.now() }); };
+  // While you're still walking to the first train, say so if another plan has become clearly better.
+  const mine = trip && !setOff && net && now ? answer(net, [trip.route], arrivals.at(trip.start).data?.arrivals ?? [], trip.walk, now, () => [], due) : null;
+  const door = mine?.kind === "go" ? mine.option.reach + (trip?.after ?? 0) * 60e3 : Infinity;
+  const sooner = net && trip && !setOff && plan?.result?.kind === "go" && arrivals.at(trip.start).data && (plan.start.station !== trip.start || routeKey(plan.result.option.route) !== routeKey(trip.route)) && door - doorAt(plan) >= 120e3
+    ? `${mine?.kind === "go" ? "Faster now" : "There's a train another way"}: ${LINES[plan.result.option.arrival.line].name} Line from ${placeAt(net, plan.start.station).name}.` : null;
   const openAlerts = () => setView({ kind: "alerts" });
 
   // ---------- keep the map in step with the panel ----------
   const stationId = view.kind === "station" ? view.id : null, rideId = view.kind === "train" ? view.id : null;
   const boards = useFeeds(stationId ? [stationId] : [], now), board = stationId ? boards.at(stationId) : null;
+  const ends1 = to ? [from, exit?.station ?? (target ? null : to), ...(drawn?.used ?? [])].filter((x) => x !== null).join() : "", marked = useMemo(() => (ends1 ? [...new Set(ends1.split(","))] : []), [ends1]);
   useEffect(() => { map.current?.ride(rideId); }, [rideId, ready]);
-  useEffect(() => { map.current?.mark(to ? [from, exit?.station ?? (target ? null : to)].filter((x) => x !== null) : [], stationId); }, [from, to, exit?.station, target, stationId, ready]);
+  useEffect(() => { map.current?.mark(marked, stationId); }, [marked, stationId, ready]);
+  useEffect(() => { map.current?.setTrip(drawn?.path ?? null, drawn?.calls ?? []); }, [drawn, ready]);
   const spotShown = near && near !== "looking" && (view.kind === "find" || view.kind === "station") ? near.spot : origin;
   useEffect(() => { map.current?.setHere(spotShown); }, [spotShown, ready]);
   useEffect(() => { map.current?.setGoal(target); }, [target, ready]);
-  useEffect(() => { map.current?.setWalk([route, lastWalk].flatMap((w) => (w ? [w.line] : []))); }, [route, lastWalk, ready]);
+  useEffect(() => { map.current?.setWalk(feet); }, [feet, ready]);
   const look = useRef(() => {});
-  look.current = () => { if (route) map.current?.toWalk(route.line); else map.current?.toHome(from); };
+  look.current = () => {
+    const line = stage?.kind === "walk" ? (stage.to ? route : lastWalk)?.line : stage?.kind === "ride" && drawn ? pieces(drawn.path[stage.leg], 8).flatMap((p) => p.points) : null;
+    if (line) show(line); else if (route) map.current?.toWalk(route.line); else map.current?.toHome(from);
+  };
+  useEffect(() => { if (trip && ready && latest.current.view.kind === "none") look.current(); }, [trip, ready]);
   useEffect(() => { if (goal && ready && latest.current.view.kind === "none") look.current(); }, [goal, going, ready]);
-  useEffect(() => { if (view.kind === "walk") look.current(); }, [view.kind]);
+  const whole = useRef(() => {}); whole.current = () => { map.current?.setPadding(padding()); showTrip(); };
+  useEffect(() => { if (view.kind === "walk") look.current(); if (view.kind === "map") { whole.current(); return () => look.current(); } }, [view.kind]);
   useEffect(() => { if (stationId) map.current?.toStation(stationId); }, [stationId]);
   useEffect(() => {
     if (!dock.current || !ready) return;
@@ -271,7 +284,7 @@ export default function App() {
   return (
     <main className={`app view-${view.kind}`}>
       <div ref={mapEl} className="map" role="region" aria-label="Map of 'L' trains. Use Find a station for the same information as a list." />
-      {noMap && net && <PlainMap ref={plain} net={net} snap={snap} trip={[from, exit?.station ?? (target ? null : to), stationId].filter((x): x is string => x !== null)} walk={[route, lastWalk].flatMap((w) => (w ? [w.line] : []))} here={spotShown}
+      {noMap && net && <PlainMap ref={plain} net={net} snap={snap} trip={[...marked, ...(stationId ? [stationId] : [])]} path={drawn?.path ?? null} calls={drawn?.calls ?? []} walk={feet} here={spotShown}
         center={stationId ?? from} left={wideScreen ? 390 : 0} onStation={(id) => setView({ kind: "station", id })} onTrain={(id) => setView({ kind: "train", id })} />}
 
       <div className="top">
@@ -291,10 +304,7 @@ export default function App() {
       <div className="tools">
         <button onClick={() => find1()} aria-label="Find a station"><Icon name="search" /></button>
         <button onClick={() => { close(); look.current(); plain.current?.home(); }} aria-label={from ? "Back to my trip" : "Back to the Loop"}><Icon name="home" /></button>
-        {!noMap && <><button onClick={switchView} aria-label={flat ? "Switch to the 3D map" : "Switch to the 2D map"} className="word">{flat ? "3D" : "2D"}</button>
-        <span className="turn">
-          <TurnButton way={-1} map={map} /><TurnButton way={1} map={map} />
-        </span></>}
+        {!noMap && <button onClick={switchView} aria-label={flat ? "Switch to the 3D map" : "Switch to the 2D map"} className="word">{flat ? "3D" : "2D"}</button>}
         <span className={noMap ? "zoom always" : "zoom"}>
           <button onClick={() => { if (noMap) plain.current?.zoomBy(0.8); else map.current?.zoomBy(0.8); }} aria-label="Zoom in"><Icon name="plus" /></button>
           <button onClick={() => { if (noMap) plain.current?.zoomBy(-0.8); else map.current?.zoomBy(-0.8); }} aria-label="Zoom out"><Icon name="minus" /></button>
@@ -318,36 +328,40 @@ export default function App() {
             <div className="panel-head"><h2>Find a station</h2><button className="round" aria-label="Close" onClick={close}><Icon name="close" /></button></div>
             <button type="button" className="near-me" disabled={near === "looking"} onClick={nearMe}><Icon name="spot" />{near === "looking" ? "Finding you…" : "Closest to me"}</button>
             {nearLost && <p className="problem" role="alert">{nearLost}</p>}
-            <StationPicker key={view.near ? "near" : "all"} net={net} label="Station, line or address" addresses value={near && near !== "looking" ? near.address : null} autoFocus={!view.near}
+            <StationPicker key={view.near ? "near" : "all"} net={net} label="Station, place or address" addresses value={near && near !== "looking" ? near.address : null} autoFocus={!view.near}
               onPick={(id) => { if (net.byId.has(id)) setView({ kind: "station", id }); else { setNearLost(""); setNear({ spot: placeAt(net, id), address: id }); } }} />
-            {near && near !== "looking" && <Closest net={net} spot={near.spot} from={near.address && placeAt(net, near.address).name} onPick={(id) => setView({ kind: "station", id })} />}
+            {near && near !== "looking" && <Closest net={net} spot={near.spot} from={near.address && placeAt(net, near.address).name} onPick={(id) => setView({ kind: "station", id })} onGo={near.address ? () => setView({ kind: "plan", to: near.address! }) : null} />}
           </section>
         )}
         {net && view.kind === "station" && (
           <StationBoard station={net.stations[net.byId.get(view.id)!]} feed={board!} now={now} onClose={close} onRide={ride}
-            busy={now ? usuallyBusy(view.id, now, net.holidays) : null} holidays={net.holidays} alerts={stationAlerts(net.stations[net.byId.get(view.id)!], alerts)} onAlerts={openAlerts} />
+            busy={now ? usuallyBusy(view.id, now, net.holidays) : null} holidays={net.holidays} alerts={stationAlerts(net.stations[net.byId.get(view.id)!], alerts)} onAlerts={openAlerts} onGo={() => setView({ kind: "plan", to: view.id })} onUpdate={boards.refresh} />
         )}
         {net && view.kind === "train" && train && (
           <TrainCard train={train} next={net.stations[net.byId.get(train.nextStation) ?? -1]} now={now}
             onClose={close} onStation={(id) => setView({ kind: "station", id })} />
         )}
+        {view.kind === "map" && <button className="primary back" onClick={close}>Back to my trip</button>}
         {view.kind === "walk" && parts.length > 0 && <WalkPanel parts={parts} onShow={(w) => map.current?.toWalk(w.line)} onClose={close} />}
         {net && view.kind === "plan" && (
-          <GoForm key={lost ?? ""} net={net} going={going} places={places} problem={lost} onGo={go} onCancel={() => { if (lost) go(null); else close(); }}
+          <GoForm key={lost ?? view.to ?? ""} net={net} going={going} aim={view.to ?? null} places={places} problem={lost} onGo={go} onCancel={() => { if (lost) go(null); else close(); }}
             onForget={() => { const none = { home: null, work: null }; setPlaces(none); savePlaces(none); }} />
         )}
-        {view.kind !== "plan" && (going && net && to ? (
+        {view.kind !== "plan" && (going && net && to && trip ? (
+          <TripSteps net={net} now={now} trip={trip} to={placeAt(net, to).name} feed={boardNow ? arrivals.at(boardNow) : null} before={trip.walk === null ? null : route} after={lastWalk} alerts={mineAlerts.trouble} sooner={sooner}
+            onStep={(step) => setTrip({ ...trip, step })} onStop={() => setTrip(null)} onDone={() => { go(null); setNote("You're there. Have a good one."); }} onRide={ride} onWalk={() => setView({ kind: "walk" })} onShow={openMap} onAlerts={openAlerts} onUpdate={refresh} />
+        ) : going && net && to ? (
           <CommuteSign net={net} now={now} from={beside ? null : from} to={to} walk={plan?.start.walk ?? options[0]?.walk ?? null}
             off={plan && exit ? { station: exit.station, walk: exit.walk, door: doorAt(plan) } : null} places={places}
             result={result?.kind === "none" && old && !lostTimes ? null : result} asOf={asOf} old={old ? lists.find((f) => f.data && f.old)!.failed ?? "waiting" : null} lost={lostTimes} problem={(here && !spot ? "Finding your nearest station…" : waiting && !beside ? "Finding the way there…" : null)}
             alerts={mineAlerts} around={around} checked={notices.data ? "yes" : notices.failed ? "failed" : "waiting"} onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null}
-            other={other && !beside ? other : null} onSwitch={() => { if (other) { kept.current = { going, key: planKey(other.plan), via: other.plan.result?.kind === "go" ? via(net, other.plan.result.option.route) : [] }; redraw((n) => n + 1); } }}
+            other={other && !beside ? other : null} route={drawn?.route ?? null} walks={feet} onStart={start} onShow={openMap} onUpdate={refresh} onSwitch={() => { if (other) { kept.current = { going, key: planKey(other.plan), via: other.plan.result?.kind === "go" ? via(net, other.plan.result.option.route) : [] }; redraw((n) => n + 1); } }}
             onFlip={() => { const back = here ? from : from1; if (back) go({ to: back, from: to }); }} onEdit={() => setView({ kind: "plan" })} onEnd={() => go(null)} onRide={ride}
             onSave={(as) => { const p = { ...places, [as]: to }; setPlaces(p); savePlaces(p); }} />
         ) : (
           <section className="sign start" aria-label="Plan a trip">
             <p className="leave">Where to?</p>
-            <p>Pick a station or type an address. We&apos;ll find the best train and tell you when to leave.</p>
+            <p>Pick a station, or type a place or address. We&apos;ll find the best train and tell you when to leave.</p>
             <button className="primary" disabled={!net} onClick={() => setView({ kind: "plan" })}>Plan a trip</button>
             <button className="near-me" disabled={!net} onClick={() => find1(true)}><Icon name="spot" />Find my closest station</button>
             {net && <Shortcuts net={net} places={places} onPick={(id) => go({ to: id, from: "here" })} />}

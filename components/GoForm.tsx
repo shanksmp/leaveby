@@ -21,11 +21,11 @@ export function Shortcuts({ net, places, except, onPick }: { net: Network; place
 }
 
 /** Where to, and from where. No sums: the walk is worked out from where you are. */
-export default function GoForm({ net, going, places, problem: told, onGo, onCancel, onForget }: {
-  net: Network; going: Going | null; places: Places; /** Why your location couldn't be used, if we tried. */ problem: string | null;
+export default function GoForm({ net, going, aim, places, problem: told, onGo, onCancel, onForget }: {
+  net: Network; going: Going | null; /** A destination already picked, which replaces the last trip's. */ aim: string | null; places: Places; /** Why your location couldn't be used, if we tried. */ problem: string | null;
   onGo(g: Going): void; onCancel(): void; onForget(): void;
 }) {
-  const [to, setTo] = useState(going?.to ?? null), [here, setHere] = useState(!told && (!going || going.from === "here"));
+  const [to, setTo] = useState(aim ?? going?.to ?? null), [here, setHere] = useState(!told && (!going || going.from === "here"));
   const [from, setFrom] = useState(going && going.from !== "here" ? going.from : null), [problem, setProblem] = useState("");
   return (
     <form className="panel form" onSubmit={(e) => {

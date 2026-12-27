@@ -5,6 +5,7 @@ import type { CustomLayerInterface, Map as MapView } from "maplibre-gl";
 import { METRE, ORIGIN_MERC } from "../geo";
 import { type Program, program } from "./gl";
 import { LIGHT, SUN, TALL } from "./light";
+import { LOW, SINK } from "./style";
 import { surfaceTextures } from "./textures";
 
 /** 0: plain map. 1: shadows, occlusion, normal maps, rim light, fog, caustics. 2: also mirror reflections and light shafts. */
@@ -13,11 +14,11 @@ export type Fx = 0 | 1 | 2;
 const TILE = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec2 a_pos; layout(location=1) in vec4 a_normal; layout(location=2) in float a_height; layout(location=3) in float a_base;
-uniform mat4 u_m; uniform vec4 u_tile; uniform float u_grow;`;
+uniform mat4 u_m; uniform vec4 u_tile; uniform float u_grow; uniform float u_cap;`;
 const BUILDING_VS = `${TILE}
 out vec3 v_p; out vec3 v_n; out vec3 v_uv; out float v_h;
 void main(){
-  float top=mod(a_normal.x,2.), z=(top>.5?a_height:a_base)*u_grow;
+  float top=mod(a_normal.x,2.), z=min((top>.5?a_height:a_base)*u_grow,u_cap); // tall buildings are cut down when they would stand between you and the trains
   v_p=vec3(u_tile.x+a_pos.x*u_tile.z,u_tile.y-a_pos.y*u_tile.z,z);
   v_n=normalize(vec3(a_normal.x-top,-a_normal.y,a_normal.z)); v_h=a_height;
   v_uv=vec3(a_normal.w*u_tile.z/9.,z/max(1.,a_height*u_grow)*max(1.,floor(a_height/3.9+.5))*.5,0.); // whole floors, so no window is cut off at the roof
@@ -95,6 +96,9 @@ const SHADOW = 2048, HEIGHTS = 1024;
 export class CityLight {
   level: Fx = 2;
   calm = false;
+  /** Riding a train: buildings are cut down to a floor or two, so nothing hides it. */
+  low: false | "tracks" | "street" = false;
+  private cap = TALL; private capAt = 0;
   /** The 2D view has no height, so no light either. */
   flat = false;
   /** True once MapLibre's shapes were found and drawn: only then is its own drawing of them switched off. */
@@ -174,13 +178,17 @@ export class CityLight {
     } catch (e) { return this.fail(e); }
     this.grow = Math.max(0, Math.min(1, zoom - 13));
     this.eye = eyeOf(m);
+    // The city sinks as you come close, and on a train goes down below the tracks. No building ever reaches up past the camera.
+    const t = Math.max(0, Math.min(1, (zoom - SINK[0]) / (SINK[1] - SINK[0]))), tall = Math.log2(Math.max(LOW, Math.min(TALL, this.eye[2] * 0.85)));
+    const now = performance.now(), want = this.low === "street" ? 0 : this.low ? Math.log2(LOW) : tall + (Math.log2(LOW) - tall) * t, was = Math.log2(this.cap);
+    this.cap = 2 ** (this.calm || !this.capAt ? want : was + (want - was) * Math.min(1, ((now - this.capAt) / 1000) * 3.2)); this.capAt = now;
     const c = this.map.getCenter(), cx = (((180 + c.lng) / 360) - ORIGIN_MERC.x) / METRE;
     const cy = (ORIGIN_MERC.y - (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (c.lat * Math.PI) / 360))) / 360) / METRE;
     this.far = Math.hypot(this.eye[0] - cx, this.eye[1] - cy, this.eye[2]);
     // Shadows cover a square a little ahead of the middle of the picture. It is redrawn only after moving some way.
     const half = 1150 * 2 ** (Math.ceil(Math.log2(mpp) * 2) / 2), ahead = half * 0.3, dx = cx - this.eye[0], dy = cy - this.eye[1], l = Math.hypot(dx, dy) || 1;
     const x = cx + (l > 1 ? (dx / l) * ahead : 0), y = cy + (l > 1 ? (dy / l) * ahead : 0);
-    const key = [half, this.grow.toFixed(2), Math.round(zoom * 3), this.level, this.buildings.map((s) => s.tile.join()).join(";")].join("|");
+    const key = [half, this.grow.toFixed(2), Math.round(Math.log2(this.cap) * 5), Math.round(zoom * 3), this.level, this.buildings.map((s) => s.tile.join()).join(";")].join("|");
     const moved = Math.max(Math.abs(x - this.area[0]), Math.abs(y - this.area[1])) > half * 0.14;
     gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST); gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true); gl.depthRange(0, 1);
     if (key !== this.drawn || moved) {
@@ -205,7 +213,7 @@ export class CityLight {
   private into(t: Target) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.viewport(0, 0, t.w, t.h); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); }
   private solid(matrix: Float32Array, part: number) {
     const gl = this.gl, p = this.building; gl.useProgram(p.p); this.bind(p, part === 0);
-    gl.uniformMatrix4fv(p.u.u_m, false, matrix); gl.uniform1i(p.u.u_part, part); gl.uniform1f(p.u.u_grow, this.grow); gl.uniform1f(p.u.u_mpp, this.mpp);
+    gl.uniformMatrix4fv(p.u.u_m, false, matrix); gl.uniform1i(p.u.u_part, part); gl.uniform1f(p.u.u_grow, this.grow); gl.uniform1f(p.u.u_cap, this.cap); gl.uniform1f(p.u.u_mpp, this.mpp);
     this.draw(this.buildings, p);
   }
 

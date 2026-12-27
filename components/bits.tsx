@@ -1,3 +1,5 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
 import { LINES, lineName } from "@/lib/lines";
 import type { LineId } from "@/lib/types";
 import { clockFull } from "@/lib/chicago";
@@ -16,7 +18,6 @@ export function LineDots({ lines }: { lines: LineId[] }) {
 }
 const PATHS = {
   close: "M5 5l10 10M15 5L5 15", swap: "M6 4v11M6 4L3 7M6 4l3 3M14 16V5M14 16l-3-3M14 16l3-3", plus: "M10 4v12M4 10h12", minus: "M4 10h12",
-  left: "M4 4v5h5M4.500 9a6.500 6.500 0 1 1 1 6", right: "M16 4v5h-5M15.500 9a6.500 6.500 0 1 0-1 6",
   walk: "M11 4.500a1.300 1.300 0 1 0 0-2.600 1.300 1.300 0 0 0 0 2.600zM10.500 7L9 11.500l3 2.500 1 4M9 11.500L8 15l-2.500 3M10.500 7L7 8.500 6 11.500M10.500 7l1.500 2.500 3 1",
   spot: "M10 2v3M10 15v3M2 10h3M15 10h3M10 15a5 5 0 1 0 0-10 5 5 0 0 0 0 10z",
   search: "M9 14.500a5.500 5.500 0 1 0 0-11 5.500 5.500 0 0 0 0 11zM13 13l4 4", home: "M3.500 9.500L10 4l6.500 5.500M5.500 8.500V16h9V8.500", edit: "M4 16l1-4 8.500-8.500 3 3L8 15z",
@@ -26,12 +27,27 @@ export function Icon({ name }: { name: keyof typeof PATHS }) {
 }
 
 /** Times we can no longer vouch for. */
-export function OldTimes({ why, asOf }: { why: Cause | "waiting"; asOf: number }) {
+export function OldTimes({ why, asOf, onUpdate }: { why: Cause | "waiting"; asOf: number; onUpdate?: () => Promise<boolean> }) {
   if (why === "waiting") return <p className="more">Getting the latest times…</p>; // just woken up: nothing has failed yet
-  return <p className="old" role="status"><b>{CAUSES[why].title}.</b> These times are from {clockFull(asOf)} and may have changed.</p>;
+  return <p className="old" role="status"><b>{CAUSES[why].title}.</b> These times are from {clockFull(asOf)} and may have changed.{onUpdate && <> <Update asOf={asOf} onUpdate={onUpdate} /></>}</p>;
 }
 /** Shows that the page keeps itself up to date. */
-export function Updated({ asOf, now }: { asOf: number; now: number }) { return <p className="ago">Updates by itself. Last update {ago(asOf, now)}.</p>; }
+export function Updated({ asOf, now, onUpdate }: { asOf: number; now: number; onUpdate: () => Promise<boolean> }) {
+  return <div className="ago"><span>Updates by itself. Last update {ago(asOf, now)}.</span> <Update asOf={asOf} onUpdate={onUpdate} /></div>;
+}
+/** Asks for new times now. Everybody shares one answer from CTA for about 20 seconds, so there may be nothing newer yet, and then it says so. */
+function Update({ asOf, onUpdate }: { asOf: number; onUpdate: () => Promise<boolean> }) {
+  const [state, set] = useState<"" | "busy" | "same" | "new" | "failed">(""), latest = useRef(asOf), timer = useRef(0);
+  useEffect(() => { latest.current = asOf; }, [asOf]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = async () => {
+    const was = latest.current; set("busy");
+    const [ok] = await Promise.all([onUpdate(), new Promise((r) => setTimeout(r, 500))]);
+    set(!ok ? "failed" : latest.current - was > 1500 ? "new" : "same");
+    timer.current = window.setTimeout(() => set(""), 4000); // and a rest before the next one
+  };
+  return <button type="button" className="update" disabled={state !== ""} onClick={press} aria-live="polite">{{ "": "Update", busy: "Updating…", same: "Already the latest", new: "Updated", failed: "Couldn't update" }[state]}</button>;
+}
 /** We don't know, which is not the same as no trains. The headline is the caller's: CAUSES[why].title. */
 export function NoTimes({ why, asOf, now, holidays }: { why: Cause; asOf: number | null; now: number; holidays: Record<string, number> }) {
   return (

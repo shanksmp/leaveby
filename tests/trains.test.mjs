@@ -548,3 +548,57 @@ test("requests with made-up extras are turned away", async () => {
   assert.equal(only(at), ""); assert.equal(only(`${at}?r=1`), null); assert.equal(only(`${at}?station=40380`, "station"), "40380");
   for (const q of ["?station=40380&r=1", "?r=1&station=40380", "?station=40380&station=40380", "?station=%340380", "?station=40380&"]) assert.equal(only(at + q, "station"), null, q);
 });
+
+const { findPlaces, readPlaces, looksLikePlace } = await import("../lib/places.ts");
+test("places are found by name, nickname, old name or a near spelling, and sit where they should", async () => {
+  const places = readPlaces(JSON.parse(await readFile(new URL("../public/places.json", import.meta.url), "utf8")), net.stations), first = (q) => findPlaces(places, q).found[0]?.label;
+  for (const [q, name] of [["soldier field", "Soldier Field"], ["Soldier Field, Chicago", "Soldier Field"], ["soldier field stadium", "Soldier Field"], ["soldierfield", "Soldier Field"], ["sold", "Soldier Field"], ["solder feild", "Soldier Field"], ["navy pier", "Navy Pier"],
+    ["wrigley", "Wrigley Field"], ["sears tower", "Willis Tower"], ["the bean", "Cloud Gate"], ["united center", "United Center"], ["art institute", "The Art Institute of Chicago"], ["union station", "Chicago Union Station"], ["comiskey", "Rate Field"], ["msi", "Griffin Museum of Science and Industry"],
+    ["mango mango", "Mango Mango Dessert"], ["mango mango china town", "Mango Mango Dessert"], ["au cheval", "Au Cheval"], ["pequods", "Pequod’s Pizzeria"], ["portilos", "Portillo's"]]) assert.equal(first(q), name, q);
+  for (const [q, lat, lng] of [["soldier field", 41.8623, -87.6167], ["united center", 41.8807, -87.6742], ["wrigley field", 41.9484, -87.6553], ["navy pier", 41.8916, -87.6054]]) { const [a] = findPlaces(places, q).found, p = spotAt(lng, lat), d = Math.hypot(a.x - p.x, a.y - p.y); assert.ok(d < 200, `${q}: ${Math.round(d)} m out`); assert.deepEqual(readAddress(a.id)?.label, a.label); }
+  assert.deepEqual(findPlaces(places, "zzqqxv").found, []); assert.ok(!looksLikePlace("35") && !looksLikePlace("so"));
+  assert.match(findPlaces(places, "starbucks 35th").found[0].note, /35|State St/); assert.equal(new Set(findPlaces(places, "field museum").found.map((f) => f.label)).size, findPlaces(places, "field museum").found.length);
+  for (const p of places) assert.ok(readAddress(`${p.x},${p.y},${p.name}`), p.name);
+});
+
+const journey = await import("../lib/journey.ts");
+test("a trip's highlighted stretch runs from station to station, for every number of changes", () => {
+  const seen = new Set();
+  for (const [a, b] of [[idx("Addison", "Red"), idx("Harrison", "Red")], [idx("Kimball", "Brn"), idx("Harrison", "Red")], [idx("Linden", "P"), idx("Midway", "Org")], [idx("Dempster-Skokie", "Y"), idx("Midway", "Org")], [idx("O'Hare", "Blue"), idx("Dempster-Skokie", "Y")]]) {
+    for (const r of findRoutes(net, a, b, RUSH).slice(0, 3)) {
+      seen.add(r.legs.length - 1);
+      const paths = journey.pathOf(r); assert.equal(paths.length, r.legs.length);
+      paths.forEach((p, i) => {
+        const line = journey.pieces(p).flatMap((x) => x.points), on = journey.boardAt(net, r.legs[i]), off = journey.leaveAt(net, r.legs[i]);
+        assert.ok(p.b > p.a && line.length > 1);
+        assert.ok(Math.hypot(line[0][0] - on.x, line[0][1] - on.y) < 60, `starts at ${on.name}`);
+        assert.ok(Math.hypot(line.at(-1)[0] - off.x, line.at(-1)[1] - off.y) < 60, `ends at ${off.name}`);
+        for (let k = 1; k < line.length; k++) assert.ok(Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]) < 40, "no gaps");
+      });
+      assert.equal(net.byId.get(journey.boardAt(net, r.legs[0]).id), a); assert.equal(net.byId.get(journey.leaveAt(net, r.legs.at(-1)).id), b);
+      const calls = journey.calledAt(net, r); assert.ok(journey.usedAt(net, r).every((s) => calls.includes(s)));
+    }
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2]);
+  const r = findRoutes(net, idx("Addison", "Red"), idx("Harrison", "Red"), RUSH)[0], on = journey.onPath(journey.pathOf(r)), at = (p, name) => ({ pattern: p, s: p.stops.find((s) => net.stations[s.station].name === name).s });
+  const reds = net.patterns.filter((p) => p.line === "Red"), brown = net.patterns.find((p) => p.line === "Brn" && p.stops.some((s) => net.stations[s.station].name === "Belmont"));
+  for (const p of reds) { assert.ok(on(at(p, "Fullerton"))); assert.ok(!on(at(p, "Howard"))); assert.ok(!on(at(p, "69th"))); } // both directions, only between your stations
+  assert.ok(!on(at(brown, "Belmont")), "another line on the same tracks");
+});
+
+test("a started trip has its steps in order, survives a reload, and is dropped when old or damaged", () => {
+  const store = new Map(); globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const route = findRoutes(net, idx("Dempster-Skokie", "Y"), idx("Midway", "Org"), RUSH)[0], n = route.legs.length;
+  const trip = { route, start: id("Dempster-Skokie", "Y"), walk: 5, end: id("Midway", "Org"), after: 7, step: 1, since: RUSH }, all = journey.steps(trip);
+  assert.deepEqual(all.map((s) => s.kind), ["walk", ...route.legs.map(() => "ride"), "walk"]); assert.equal(all.at(-1).to, null);
+  assert.equal(journey.steps({ ...trip, walk: null, end: null }).length, n);
+  journey.saveTrip(trip);
+  assert.deepEqual(journey.loadTrip(net, RUSH + 60e3), trip);
+  assert.equal(journey.loadTrip(net, RUSH + 5 * 3600e3), null);
+  for (const [k, v] of store) { store.set(k, v.replace(/"step":1/, '"step":99')); assert.equal(journey.loadTrip(net, RUSH), null); store.set(k, "{"); assert.equal(journey.loadTrip(net, RUSH), null); break; }
+  journey.saveTrip(null); assert.equal(store.size, 0);
+  // Only trains on the right line, going far enough, and not gone.
+  const leg = route.legs[0], stop = leg.pattern.stops[leg.from].stop, a = (x) => ({ run: "1", line: leg.pattern.line, dest: leg.pattern.dest, destStation: null, stop, at: RUSH + 300e3, scheduled: false, delayed: false, ...x });
+  assert.equal(journey.boarding(net, trip, 0, [a({}), a({ at: RUSH - 1 }), a({ line: "Pink" }), a({ stop: 1 })], RUSH).length, 1);
+  delete globalThis.sessionStorage;
+});

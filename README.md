@@ -22,12 +22,14 @@ Open **https://leaveby-lac.vercel.app** on a phone or computer. There's nothing 
 
 Then try these:
 
+- Only your own route stays in colour on the map. Tap the **small map** to see the whole trip.
+- Tap **Start** to be taken through it one step at a time: walk, each train, walk.
 - Tap the **walking person** for directions on foot, and **Show on map** to see them.
 - Tap the **two arrows** for the trip back.
 - Tap a **train** to ride along with it, or a **station** to see what's coming.
-- Drag to move the map, and use the turn buttons to look around.
+- Drag to move the map. To look around, twist two fingers on a phone, swipe sideways with two fingers on a trackpad, or drag with the right mouse button.
 
-Type addresses as shown: place names like "Navy Pier" don't work yet. The trains are live and all times are Chicago time, so late at night there
+Place names work too: try `Soldier Field` or `Navy Pier`. The trains are live and all times are Chicago time, so late at night there
 you'll see fewer of them: only the Red and Blue lines run all night.
 
 Found something odd or confusing? Send a screenshot and say what you expected.
@@ -116,6 +118,10 @@ https://overpass-turbo.eu with `out tags geom` as JSON, then run
   fetches the squares around you, so the server can tell roughly which neighbourhood you're in, but never your position.
 - Addresses (`lib/address.ts`) are looked up in the browser in `public/addresses.json`, made by `scripts/build-addresses.mjs` from the City of Chicago's
   street centre lines (data.cityofchicago.org, dataset pr57-gg9e, provided as is). Nothing typed is sent anywhere. Suburbs aren't included.
+- Places (`lib/places.ts`) are looked up in the browser in `public/places.json`, made by `scripts/build-places.mjs` from OpenStreetMap, so that file is
+  under the ODbL too. Places to eat come from the City of Chicago's active business licenses (dataset r5kz-chrr), minus those its food inspectors
+  (4ijn-s7e5) found out of business. A place is one point, not its entrance, so the last bit of the walk can differ. Very large parks are left out.
+  It's a snapshot (December 2026): rebuild it every few months. Google's Places can't be used here: its terms forbid showing them on a map that isn't Google's.
 - Map: OpenFreeMap, © OpenMapTiles, data from OpenStreetMap. The on-screen credit must stay. Track positions in `public/network.json`
   are adjusted using OpenStreetMap, so that file is shared under the ODbL.
 - Fonts: Big Shoulders and Instrument Sans (SIL Open Font License).
