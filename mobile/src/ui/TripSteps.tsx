@@ -17,10 +17,10 @@ import TripMap from "./TripMap";
 import { far } from "./WalkPanel";
 
 /** A started trip, one step at a time. You say when you've got somewhere: underground, a phone can't tell. */
-export default function TripSteps({ net, now, trip, to, feed, before, after, alerts, sooner, onStep, onStop, onDone, onRide, onWalk, onShow, onAlerts, onUpdate }: {
+export default function TripSteps({ net, now, trip, to, feed, before, after, alerts, sooner, onStep, onStop, onDone, onRide, onWalk, onShow, onAlerts, onUpdate, onShort }: {
   net: Network; now: number; trip: Trip; /** Where you're going, by name. */ to: string; /** Trains at the station this step boards at. */ feed: (Feed & { old: boolean }) | null;
   /** The ways on foot, where we have them. */ before: Walk | null; after: Walk | null; alerts: Alert[]; /** Set when another plan now gets there clearly sooner. */ sooner: string | null;
-  onStep(n: number): void; /** Back to the plan. */ onStop(): void; onDone(): void; onRide(id: string): void; onWalk(): void; onShow(): void; onAlerts(): void; onUpdate(): Promise<boolean>;
+  onStep(n: number): void; /** Back to the plan. */ onStop(): void; onDone(): void; onRide(id: string): void; onWalk(): void; onShow(): void; onAlerts(): void; onUpdate(): Promise<boolean>; /** Back to the short panel with the view. */ onShort(): void;
 }) {
   const all = steps(trip), step = all[trip.step], { legs } = trip.route, last = trip.step === all.length - 1;
   const k = step.kind === "ride" ? step.leg : step.to ? 0 : legs.length - 1, leg = legs[k], line = leg.pattern.line, on = boardAt(net, leg), off = leaveAt(net, leg);
@@ -69,6 +69,7 @@ export default function TripSteps({ net, now, trip, to, feed, before, after, ale
         {trip.step > 0 && <Button onPress={() => onStep(trip.step - 1)} label="Back" />}
         <Button primary style={s.grow} onPress={() => last ? onDone() : onStep(trip.step + 1)} label={forward} />
       </View>
+      <Button plain onPress={onShort} label="Show just this step" />
       {foot && <Button plain onPress={onWalk} label="Walking directions" />}
       <Button plain onPress={onShow} label="See the whole trip on the map" />
       <TripMap net={net} route={trip.route} walks={walks} leg={step.kind === "ride" ? k : null} onShow={onShow} />

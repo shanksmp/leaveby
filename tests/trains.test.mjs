@@ -596,9 +596,52 @@ test("a started trip has its steps in order, survives a reload, and is dropped w
   assert.deepEqual(journey.loadTrip(net, RUSH + 60e3), trip);
   assert.equal(journey.loadTrip(net, RUSH + 5 * 3600e3), null);
   for (const [k, v] of store) { store.set(k, v.replace(/"step":1/, '"step":99')); assert.equal(journey.loadTrip(net, RUSH), null); store.set(k, "{"); assert.equal(journey.loadTrip(net, RUSH), null); break; }
+  journey.saveTrip({ ...trip, aboard: "Y-501" }); assert.equal(journey.loadTrip(net, RUSH).aboard, "Y-501", "still on your train after a reload");
   journey.saveTrip(null); assert.equal(store.size, 0);
   // Only trains on the right line, going far enough, and not gone.
   const leg = route.legs[0], stop = leg.pattern.stops[leg.from].stop, a = (x) => ({ run: "1", line: leg.pattern.line, dest: leg.pattern.dest, destStation: null, stop, at: RUSH + 300e3, scheduled: false, delayed: false, ...x });
   assert.equal(journey.boarding(net, trip, 0, [a({}), a({ at: RUSH - 1 }), a({ line: "Pink" }), a({ stop: 1 })], RUSH).length, 1);
   delete globalThis.sessionStorage;
+});
+
+const guide = await import("../lib/guide.ts");
+test("walking by eye level: where you are on the way, and the next turn", () => {
+  const line = [[0, 0], [100, 0], [100, 50]], w = { metres: 150, minutes: 3, line, steps: [{ text: "Head east", metres: 100, turn: null }, { text: "Turn left", metres: 50, turn: 90 }] };
+  const at = guide.along(line, { x: 40, y: 5 }); assert.deepEqual([at.s, at.off, at.left], [40, 5, 110]);
+  assert.equal(guide.along(line, { x: 100, y: 500 }).left, 0); assert.ok(guide.along(line, { x: 100, y: 500 }).off > guide.LOST);
+  assert.deepEqual(guide.pointAt(line, 120), [100, 20]); assert.deepEqual(guide.pointAt(line, 999), [100, 50]); assert.deepEqual(guide.pointAt(line, -5), [0, 0]);
+  assert.equal(guide.nextTurn(w, 150).text, "Head east"); assert.deepEqual(guide.nextTurn(w, 110), { text: "Turn left", turn: 90, metres: 60 }); assert.equal(guide.nextTurn(w, 30), null);
+});
+test("your train stays yours while you board, and stops are counted down to yours", () => {
+  const t = (run, at) => ({ line: "Red", run, at }), a = t("801", 100e3), b = t("802", 500e3);
+  const held = guide.hold(null, [a, b], 0); assert.equal(held.id, "Red-801");
+  assert.equal(guide.hold(held, [{ ...a, at: 130e3 }, b], 20e3).at, 130e3, "a new time is followed");
+  assert.equal(guide.hold(held, [b], 110e3).id, "Red-801", "still boarding just after it's due");
+  assert.equal(guide.hold(held, [b], 200e3).id, "Red-802", "missed it: the next one");
+  assert.equal(guide.hold(held, [], 200e3), null); assert.equal(guide.hold({ id: "Red-802", at: 500e3 }, [a, b], 0).id, "Red-802", "one you picked yourself");
+  assert.equal(guide.hold(held, [b], 0).id, "Red-802", "withdrawn long before it was due");
+  const leg = findRoutes(net, idx("Addison", "Red"), idx("Harrison", "Red"), RUSH)[0].legs[0], left = (name) => guide.stopsLeft(net, leg, id(name, "Red"));
+  assert.equal(left("Harrison"), 1); assert.equal(left("Jackson"), 2); assert.equal(left("Belmont"), leg.to - leg.from); assert.equal(left("Roosevelt"), 0); assert.equal(left("Howard"), null); assert.equal(guide.stopsLeft(net, leg, undefined), null);
+  assert.equal(guide.getsThere("Red-801", [a, b], 0), 100e3); assert.equal(guide.getsThere("Red-803", [a, b], 0), null);
+});
+test("a followed train lists its next stops in order, up to where its run ends", async () => {
+  at(RUSH); const { trains } = await sampleSource.trains(); let seen = 0;
+  for (const r of trains) {
+    const list = guide.nextStops(net, r, RUSH); if (!list.length) continue; seen++;
+    assert.equal(list[0].id, r.nextStation); assert.ok(list[0].sure && list.slice(1).every((x) => !x.sure));
+    for (let i = 1; i < list.length; i++) assert.ok(list[i].at > list[i - 1].at);
+    if (r.destStation && list.some((x) => x.id === r.destStation)) assert.equal(list.at(-1).id, r.destStation);
+  }
+  mock.timers.reset(); assert.ok(seen > trains.length * 0.9);
+});
+test("every danger says who to tell, and the serious ones say to call 911", async () => {
+  const { DANGERS } = await import("../lib/safety.ts");
+  assert.equal(new Set(DANGERS.map((d) => d.id)).size, DANGERS.length);
+  for (const d of DANGERS) { assert.ok(d.steps.length > 1); if (d.level !== "later") assert.match(d.steps.join(" "), /911/, d.title); }
+});
+test("where a walk doubles back, you stay on the side you're walking", () => {
+  const line = [[0, 0], [100, 0], [100, 8], [0, 8]], here = { x: 60, y: 5 };
+  assert.ok(guide.along(line, here).s > 100); // a shaky location is nearer the way back
+  const kept = guide.along(line, here, 55); assert.ok(Math.abs(kept.s - 60) < 1); assert.ok(Math.abs(kept.off - 5) < 1e-9);
+  assert.ok(guide.along(line, { x: 60, y: 8 }, 145).s > 100);
 });

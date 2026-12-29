@@ -1,12 +1,13 @@
 import { AttributionControl, LngLat, Map as MapView, Marker, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { toLngLat } from "../geo";
+import { toLngLat, toModel } from "../geo";
 import { LINES } from "../lines";
 import { better, courseAt, placeReport, type Course, middle, queues, trainLength } from "../motion";
-import { projectOnTrack, type Network, type TrackPoint } from "../network";
+import { projectOnTrack, trackPoint, type Network, type Pattern, type TrackPoint } from "../network";
 import type { Snapshot, TrainReport } from "../types";
 import { CityLight, type Fx } from "./city-layer";
 import { RailLayer, type DrawnTrain } from "./rail-layer";
+import { along, ELSEWHERE, type Guide, LOST, pointAt } from "../guide";
 import { onPath, type Path, pieces } from "../journey";
 import { FADED, stretches, trainSpot } from "./plain";
 import { mapStyle, extrusion } from "./style";
@@ -20,6 +21,8 @@ export type MapEvents = {
 export type Padding = { left: number; right: number; top: number; bottom: number };
 
 const NEAREST = 20.8; // close enough to look in at the windows
+const BACK = 34, UP = 30; // metres behind and above you on foot, as in a car's navigation
+const LENS = 36.87, WIDE = 62; // degrees from top to bottom of the picture: the map from above, and through your own eyes
 const LOOP = { center: [-87.6315, 41.8815] as [number, number], zoom: 14.7, pitch: 60, bearing: -28 };
 export const trainId = (t: TrainReport) => `${t.line}-${t.run}`;
 const mark = (n: string) => { if (!performance.getEntriesByName(n).length) performance.mark(n); };
@@ -130,7 +133,7 @@ export class TransitMap {
     const ours = this.light.on && this.light.ready;
     this.map.setPaintProperty("buildings", "fill-extrusion-opacity", ours ? 0 : 1);
     // Ours are cut down as they are drawn; theirs need telling, and only while they show.
-    const low = !ours && this.followId !== null; if (low === this.cutDown) return; this.cutDown = low;
+    const low = !ours && (this.followId !== null || this.guide?.kind === "walk"); if (low === this.cutDown) return; this.cutDown = low;
     this.map.setPaintProperty("buildings", "fill-extrusion-height", extrusion("render_height", low)); this.map.setPaintProperty("buildings", "fill-extrusion-base", extrusion("render_min_height", low));
   }
   private cutDown = false;
@@ -146,7 +149,7 @@ export class TransitMap {
   // ---------- drawing only as often as the eye can tell ----------
   private schedule(now: number) {
     const { map } = this;
-    const steady = this.followId !== null || map.isMoving();
+    const steady = this.followId !== null || (this.guide && this.guide.kind !== "walk") || map.isMoving();
     if (steady) {
       const dt = now - this.lastPaint;
       if (this.lastPaint && dt < 250) { this.frameTimes.push(dt); if (this.frameTimes.length > 1200) this.frameTimes.splice(0, 600); this.govern(dt); }
@@ -235,7 +238,7 @@ export class TransitMap {
       t.selected = t.id === this.followId;
     }
     if (back) this.spread(() => true);
-    this.rails.trains = [...this.trains.values()]; this.trainDots(frame);
+    this.rails.trains = [...this.trains.values()]; this.trainDots(frame); this.label(frame);
   }
   /** Trains that have just been placed line up behind the one in front instead of standing inside it. */
   private spread(may: (t: Moving) => boolean) {
@@ -257,6 +260,21 @@ export class TransitMap {
     if (!on) { if (was) { m.stop(); if (m.getZoom() > 17) this.go({ center: m.getCenter().toArray() as [number, number], zoom: 16.4, pitch: this.opt.flat ? 0 : 60 }); } return; }
     m.stop(); this.flight = null; this.follow = { zoom: innerWidth < 720 ? 17.7 : 18.3, blend: 0, bearing: m.getBearing(), aside: 0, pitch: 60 };
     this.camera();
+  }
+  private tag: HTMLElement | null = null; private tagged = 0;
+  /** A label over the front of the train you're following: its next stop, and how far away that is. */
+  private label(now: number) {
+    const t = this.followId ? this.trains.get(this.followId) : undefined;
+    if (!t) { this.tag?.remove(); this.tag = null; return; }
+    if (!this.tag) { this.tag = document.createElement("div"); this.tag.className = "tag"; this.tag.setAttribute("aria-hidden", "true"); this.map.getContainer().append(this.tag); this.tagged = 0; }
+    const front = middle(t) + trainLength(t.pattern) / 2;
+    if (now - this.tagged > 500) {
+      this.tagged = now; const stop = t.pattern.stops[t.course.next], far = stop.s - t.s, feet = far * 3.281;
+      this.tag.textContent = `${far < 25 ? "At " : ""}${this.net.stations[stop.station].name}${far < 25 ? "" : ` in ${feet < 950 ? `${Math.max(50, Math.round(feet / 50) * 50)} ft` : `${(far / 1609.34).toFixed(1)} mi`}`}`;
+      this.tag.style.borderColor = LINES[t.line].color;
+    }
+    const at = this.rails.trainPoint(t, Math.min(t.pattern.len, front - 6), this.rails.scales().track, this.pt), q = this.rails.project(at.x, at.y, at.z + 7);
+    this.tag.style.visibility = q ? "" : "hidden"; if (q) this.tag.style.transform = `translate(${q[0].toFixed(1)}px, ${q[1].toFixed(1)}px) translate(-50%, -100%)`;
   }
   private camera() {
     let last = performance.now();
@@ -283,9 +301,97 @@ export class TransitMap {
     requestAnimationFrame(step);
   }
 
+  // ---------- through your own eyes ----------
+  private guide: Guide<Pattern> | null = null; private view = { key: "", aside: 0, tilt: 0, touched: 0, from: { x: 0, y: 0, z: 0, pitch: 0, bearing: 0, fov: LENS }, blend: 0, bearing: 0, x: 0, y: 0, h: 0, s: 0 };
+  private puck: Marker | null = null;
+  /** Shows the trip from where you are: walking, on the platform, or at the front of your train. Null goes back to the map from above. */
+  setGuide(g: Guide<Pattern> | null) {
+    const was = this.guide, m = this.map, v = this.view; if (this.opt.flat) g = null;
+    if (!g && !was) return;
+    this.guide = g; this.light.eyes = !!g; this.rails.vivid = !!g && g.kind !== "walk";
+    if (this.styled && this.map.getLayer("street-names")) { this.map.setLayoutProperty("street-names", "visibility", g && g.kind !== "walk" ? "none" : "visible"); this.map.setLayoutProperty("street-names", "text-pitch-alignment", g ? "viewport" : "auto"); } // names lie on the street, not on the platform
+    for (const el of [this.me, this.flag]) if (el) el.getElement().style.visibility = g ? "hidden" : "";
+    this.plainCity(); if (g?.kind !== "walk") { this.puck?.remove(); this.puck = null; }
+    if (!g) {
+      this.light.low = false; m.setVerticalFieldOfView(LENS); m.setMaxZoom(NEAREST); m.setMaxPitch(72); if (!this.followId) m.setBearing(LOOP.bearing); // not the way you happened to be facing
+      for (const h of this.handlers()) h.enable();
+      return;
+    }
+    const key = g.kind === "walk" ? "walk" : g.kind === "wait" ? `${g.pattern.index} ${g.s}` : g.train;
+    if (was && key === v.key) return;
+    if (!was) { if (this.followId) this.ride(null);  m.setMaxPitch(85); m.setMaxZoom(23); for (const h of this.handlers()) h.disable(); }
+    m.stop(); this.flight = null;
+    const c = m.getCenter(), [x, y] = toModel(c.lng, c.lat);
+    Object.assign(v, { key, aside: 0, tilt: 0, blend: 0, bearing: m.getBearing(), from: { x, y, z: m.getZoom(), pitch: m.getPitch(), bearing: m.getBearing(), fov: m.getVerticalFieldOfView() }, h: 0, s: -1 });
+    if (!was) this.see();
+  }
+  private handlers() { const m = this.map; return [m.scrollZoom, m.dragPan, m.dragRotate, m.touchZoomRotate, m.touchPitch, m.doubleClickZoom]; }
+  /** Where your eyes are and a point you're looking towards. Null when we can't tell, as when CTA stops showing your train. */
+  private eyes(g: Guide<Pattern>, dt: number): { x: number; y: number; h: number; tx: number; ty: number } | null {
+    const p = this.pt;
+    if (g.kind === "walk") {
+      // Slide along the blue line, not straight to each new location, so corners aren't cut and a jumpy signal doesn't throw you across the street.
+      const v = this.view, near = g.at && along(g.line, g.at, v.s < 0 ? undefined : v.s), on = near && near.off < ELSEWHERE ? near : { s: 0, off: 0 }, lost = on.off > LOST;
+      const back = v.s - on.s, to = back > 0 && back < 6 ? v.s : on.s; // a location wobbles by a few metres: don't step backwards for that
+      v.s = v.s < 0 || this.opt.calm || Math.abs(back) > 150 ? on.s : v.s + (to - v.s) * (1 - Math.exp(-dt * 1.4)); this.light.low = "tracks";
+      const [x, y] = lost ? [g.at!.x, g.at!.y] : pointAt(g.line, v.s), [ax, ay] = lost ? [x, y] : pointAt(g.line, v.s - 8), [bx, by] = pointAt(g.line, v.s + 22);
+      return { x, y, h: UP, tx: x + bx - ax, ty: y + by - ay };
+    }
+    if (g.kind === "wait") {
+      const s = Math.min(g.pattern.len - 1, g.s + 48);
+      const to = trackPoint(g.pattern, Math.max(0, s - 70), p), tx = to.x, ty = to.y, at = trackPoint(g.pattern, s, p); this.light.low = at.under && "street";
+      const aside = 6.7 + 4.4 * at.wide; // the middle of the platform beside your track, as rail-layer draws it
+      return { x: at.x + at.dy * aside, y: at.y - at.dx * aside, h: at.z + 3, tx, ty };
+    }
+    const t = this.trains.get(g.train); if (!t) return null;
+    const s = Math.min(t.pattern.len, middle(t) + trainLength(t.pattern) / 2 + 0.8), far = this.rails.trainPoint(t, Math.min(t.pattern.len, s + 45), 1, p), fx = far.x, fy = far.y;
+    const at = this.rails.trainPoint(t, s, 1, p); this.light.low = at.under && "street"; // in a tunnel there are no buildings to see
+    const end = t.pattern.len - s < 20; // no track ahead at the end of the line
+    return { x: at.x, y: at.y, h: at.z + 4.4, tx: end ? at.x + at.dx : fx, ty: end ? at.y + at.dy : fy };
+  }
+  private see() {
+    let last = performance.now(); const v = this.view, short = (a: number) => ((a + 540) % 360 + 360) % 360 - 180;
+    const step = (now: number) => {
+      const g = this.guide; if (!g || !this.styled) return;
+      requestAnimationFrame(step);
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      const e = this.eyes(g, dt); if (!e) return;
+      // A location arrives about once a second, so glide between them. Trains already move smoothly.
+      const near = v.h && Math.hypot(e.x - v.x, e.y - v.y) < 150, walk = g.kind === "walk", k = walk && near && !this.opt.calm ? 1 - Math.exp(-dt * 6) : 1;
+      v.x = near ? v.x + (e.x - v.x) * k : e.x; v.y = near ? v.y + (e.y - v.y) * k : e.y; v.h = v.h ? v.h + (e.h - v.h) * Math.min(1, dt * 3) : e.h;
+      if (now - v.touched > 4000 && !this.opt.calm) { const back = Math.exp(-dt * 2.2); v.aside *= back; v.tilt *= back; } // looked round: turn back to the way ahead
+      const ahead = (Math.atan2(e.tx - e.x, e.ty - e.y) * 180) / Math.PI;
+      v.blend = this.opt.calm ? 1 : Math.min(1, v.blend + dt / 2.2);
+      const b = v.blend < 0.5 ? 4 * v.blend ** 3 : 1 - (-2 * v.blend + 2) ** 3 / 2, f = v.from;
+      v.bearing = v.blend < 1 ? f.bearing + short(ahead - f.bearing) * b : v.bearing + short(ahead - v.bearing) * Math.min(1, dt * 2.6);
+      const pitch = Math.max(walk ? 40 : 50, Math.min(walk ? 74 : 84, (walk ? 62 : 80) + v.tilt)), bearing = v.bearing + v.aside, fov = f.fov + (WIDE - f.fov) * b;
+      // The map is told which spot on the ground is in the middle, so work that out from the eyes.
+      const away = v.h / Math.cos((pitch * Math.PI) / 180), out = away * Math.sin((pitch * Math.PI) / 180), turn = (bearing * Math.PI) / 180;
+      const back = walk ? BACK : 0, x = v.x + Math.sin(turn) * (out - back), y = v.y + Math.cos(turn) * (out - back), px = (0.5 / Math.tan((WIDE * Math.PI) / 360)) * this.map.getCanvas().clientHeight;
+      const zoom = Math.log2((40075016.686 * Math.cos((41.88 * Math.PI) / 180) * px) / (512 * away)), hop = Math.min(5, Math.max(0, Math.log2(Math.hypot(x - f.x, y - f.y) / 250))) * Math.sin(Math.PI * b); // rise over the city on a long way
+      this.map.setVerticalFieldOfView(fov);
+      this.map.jumpTo({ center: toLngLat(f.x + (x - f.x) * b, f.y + (y - f.y) * b), zoom: f.z + (zoom - f.z) * b - (v.blend < 1 ? hop : 0), pitch: f.pitch + (pitch - f.pitch) * b, bearing });
+      if (g.kind === "walk") this.pointer(g.at && Math.hypot(g.at.x - v.x, g.at.y - v.y) < ELSEWHERE ? v.bearing : null);
+      const flag = this.flag; if (flag) { const [gx, gy] = toModel(flag.getLngLat().lng, flag.getLngLat().lat); flag.getElement().style.visibility = (gx - v.x) * Math.sin(turn) + (gy - v.y) * Math.cos(turn) > 5 - back ? "" : "hidden"; } // never a pin for something behind you
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** The arrow for you, lying on the blue line. Null when we don't know where you are: the walk still shows, but no arrow claims a spot. */
+  private pointer(facing: number | null) {
+    if (facing === null) { this.puck?.remove(); this.puck = null; return; }
+    if (!this.puck) {
+      const el = document.createElement("div"); el.className = "puck"; el.setAttribute("aria-label", "You are here");
+      el.innerHTML = '<svg viewBox="0 0 48 48" width="56" height="56"><circle cx="24" cy="24" r="22" fill="#fff"/><path d="M24 7 37 38 24 31 11 38Z" fill="#0b6fa4"/></svg>';
+      this.puck = new Marker({ element: el, rotationAlignment: "map", pitchAlignment: "map" }).setLngLat(toLngLat(this.view.x, this.view.y)).addTo(this.map);
+    }
+    this.puck.setLngLat(toLngLat(this.view.x, this.view.y)).setRotation(facing);
+  }
+
   // ---------- camera moves ----------
   private flight: { to: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }; until: number; line?: [number, number][] } | null = null;
   private go(o: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }, line?: [number, number][]) {
+    if (this.guide) return;
     const to = { ...o, padding: this.opt.padding };
     this.flight = { to: o, until: performance.now() + 1600, line };
     if (this.opt.calm) return void this.map.jumpTo(to);
@@ -301,7 +407,7 @@ export class TransitMap {
   setHere(at: { x: number; y: number } | null) {
     if (!at) { this.me?.remove(); this.me = null; return; }
     if (!this.me) { const el = document.createElement("div"); el.className = "me"; el.setAttribute("aria-label", "You are here"); this.me = new Marker({ element: el }); }
-    this.me.setLngLat(toLngLat(at.x, at.y)).addTo(this.map);
+    this.me.setLngLat(toLngLat(at.x, at.y)).addTo(this.map); this.me.getElement().style.visibility = this.guide ? "hidden" : "";
   }
   private flag: Marker | null = null;
   /** The pin at the address you're going to. */
@@ -318,6 +424,7 @@ export class TransitMap {
   }
   /** Shows the whole of a walk or a ride, from above enough to follow it. */
   toWalk(line: [number, number][]) {
+    if (this.guide) return;
     const all = line.map(([x, y]) => toLngLat(x, y)), lng = all.map((p) => p[0]), lat = all.map((p) => p[1]), p = this.opt.padding;
     const bearing = this.opt.flat ? 0 : this.map.getBearing(), pitch = this.opt.flat ? 0 : 40, edge = innerWidth < 720 ? 45 : 90;
     const free = Math.max(160, innerHeight - p.top - p.bottom), side = Math.min(edge, free / 5);
@@ -327,12 +434,14 @@ export class TransitMap {
     if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }, line); }
   }
   zoomBy(d: number) {
+    if (this.guide) return;
     if (this.followId) this.follow.zoom = Math.max(13, Math.min(NEAREST, this.follow.zoom + d));
     else this.map.easeTo({ zoom: this.map.getZoom() + d, duration: this.opt.calm ? 0 : 260 });
   }
   // ---------- turning round ----------
   /** Turns the view. On a train it circles the train, and stays at that angle as the track bends. */
   private look(turn: number, tilt = 0) {
+    if (this.guide) { const v = this.view; v.touched = performance.now(); v.aside += turn; v.tilt = Math.max(-30, Math.min(4, v.tilt + tilt)); return; }
     if (this.followId) { const f = this.follow; f.aside += turn; f.bearing += turn; f.pitch = Math.max(25, Math.min(72, f.pitch + tilt)); return; }
     this.flight = null; this.map.jumpTo({ bearing: this.map.getBearing() + turn });
   }
@@ -341,9 +450,10 @@ export class TransitMap {
     if (was.left === p.left && was.right === p.right && was.top === p.top && was.bottom === p.bottom) return;
     // A panel opening mid-flight must not cancel the flight: aim again, allowing for the panel. A whole trip is also measured again, so it fills the new space.
     if (this.flight && performance.now() < this.flight.until && !this.followId) return this.flight.line ? this.toWalk(this.flight.line) : this.go(this.flight.to);
-    if (this.opt.calm || this.followId) this.map.setPadding(p); else this.map.easeTo({ padding: p, duration: 350 });
+    if (this.opt.calm || this.followId || this.guide) this.map.setPadding(p); else this.map.easeTo({ padding: p, duration: 350 });
   }
   setFlat(flat: boolean, move = true) {
+    if (flat) this.setGuide(null);
     this.opt.flat = flat; this.rails.flat = this.light.flat = flat; this.plainCity();
     if (this.styled && this.map.getLayer("buildings")) this.map.setLayoutProperty("buildings", "visibility", flat ? "none" : "visible");
     this.map.setMaxPitch(flat ? 0 : 72);
@@ -386,7 +496,7 @@ export class TransitMap {
     const start = (e: PointerEvent) => { this.flight = null; down.set(e.pointerId, [e.clientX, e.clientY]); };
     const move = (e: PointerEvent) => {
       const from = down.get(e.pointerId);
-      if (from && this.followId) { // on a train: one finger looks around it, two fingers zoom and turn
+      if (from && (this.followId || this.guide)) { // on a train: one finger looks around it, two fingers zoom and turn
         const was = down.size === 2 ? pair() : null; down.set(e.pointerId, [e.clientX, e.clientY]);
         if (was) { const is = pair(); this.zoomBy(Math.log2(is.far / was.far)); this.look(-turned(was.way, is.way)); } else if (down.size === 1) this.look((from[0] - e.clientX) * 0.35, (from[1] - e.clientY) * 0.25);
       }
@@ -404,14 +514,14 @@ export class TransitMap {
       across = across * keep + x; along = along * keep + y;
       sideways = !e.ctrlKey && (keep && sideways ? across * 1.6 > along : across > along * (keep ? 1.3 : 1));
       if (sideways) { e.preventDefault(); e.stopPropagation(); this.look(e.deltaX * 0.3); }
-      else if (this.followId) { e.preventDefault(); this.zoomBy(-e.deltaY * 0.0035); }
+      else if (this.followId || this.guide) { e.preventDefault(); this.zoomBy(-e.deltaY * 0.0035); }
     };
     // Safari on a Mac also reports twisting and pinching on a trackpad. On touch screens the fingers themselves are followed instead.
     type Twist = Event & { rotation: number; scale: number }; let twist = { rotation: 0, scale: 1 };
     const twisting = (e: Event) => {
       e.preventDefault(); if (down.size) return;
       const { rotation, scale } = e as Twist, by = Math.log2(scale / twist.scale);
-      if (e.type === "gesturechange") { this.look(twist.rotation - rotation); if (this.followId) this.zoomBy(by); else this.map.jumpTo({ zoom: this.map.getZoom() + by }); }
+      if (e.type === "gesturechange") { this.look(twist.rotation - rotation); if (this.followId || this.guide) this.zoomBy(by); else this.map.jumpTo({ zoom: this.map.getZoom() + by }); }
       twist = { rotation, scale };
     };
     for (const kind of ["gesturestart", "gesturechange"]) canvas.addEventListener(kind, twisting, { passive: false });
@@ -426,5 +536,5 @@ export class TransitMap {
   }
   /** For checks: pairs of trains drawn inside each other. */
   overlaps() { return queues([...this.trains.values()]).filter((q) => q.room < -12.5).map((q) => `${q.behind.id} in ${q.ahead.id} by ${Math.round(-q.room - 12)} m`); }
-  destroy() { cancelAnimationFrame(this.raf); this.stopReset(); this.followId = null; this.stopWatching(); this.map.remove(); }
+  destroy() { cancelAnimationFrame(this.raf); this.stopReset(); this.followId = null; this.guide = null; this.stopWatching(); this.map.remove(); }
 }

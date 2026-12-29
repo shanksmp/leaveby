@@ -85,18 +85,18 @@ export function mapStyle(): StyleSpecification {
       },
       {
         id: "walk-edge", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 17, 12] },
+        paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 17, 12, 20, 40] },
       },
       {
         id: "walk-line", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
-        paint: { "line-color": "#0b78b6", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.2, 17, 6.5] },
+        paint: { "line-color": "#0b78b6", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.2, 17, 6.5, 20, 28] },
       },
       {
         id: "street-names", type: "symbol", source: "city", "source-layer": "transportation_name", minzoom: 13.5,
         filter: ["in", ["get", "class"], ["literal", ["primary", "secondary", "tertiary", "minor", "trunk"]]],
         layout: {
           "symbol-placement": "line", "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]], "text-font": FONT,
-          "text-size": ["interpolate", ["linear"], ["zoom"], 14, 9.5, 17, 12.5], "symbol-spacing": 320, "text-padding": 6,
+          "text-size": ["interpolate", ["linear"], ["zoom"], 14, 9.5, 17, 12.5, 19, 17], "symbol-spacing": 320, "text-padding": 6,
         },
         paint: { "text-color": "#4d6069", "text-halo-color": "rgba(248,250,249,.92)", "text-halo-width": 1.5 },
       },

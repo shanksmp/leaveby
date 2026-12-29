@@ -28,6 +28,7 @@ try {
     else if (o.do === "show") map.toWalk(o.points);
     else if (o.do === "station") map.toStation(o.id);
     else if (o.do === "home") map.toHome(o.id);
+    else if (o.do === "guide") { const g = o.guide; map.setGuide(g?.kind === "wait" ? { ...g, pattern: net.patterns[g.pattern] } : g); }
     else if (o.do === "flat") map.setFlat(o.flat);
     else if (o.do === "padding") { map.setPadding(o.padding); document.body.style.setProperty("--sheet", `${o.sheet}px`); }
     else if (o.do === "speed") { const f = [...map.frameTimes].sort((a, b) => a - b); tell({ kind: "speed", frames: f.length, typical: f[f.length >> 1] ?? 0, slow: f[Math.floor(f.length * 0.95)] ?? 0 }); }

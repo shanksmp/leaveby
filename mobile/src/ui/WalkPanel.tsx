@@ -12,9 +12,9 @@ export function far(metres: number) {
 }
 
 /** An arrow the way you turn, with straight ahead pointing up. A dot marks where a walk starts and ends. */
-function Turn({ by }: { by: number | null }) {
+export function Turn({ by, color = c.blue, size = 20 }: { by: number | null; color?: string; size?: number }) {
   return (
-    <Svg viewBox="0 0 20 20" width="20" height="20" accessible={false} fill="none" stroke={c.blue} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <Svg viewBox="0 0 20 20" width={size} height={size} accessible={false} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       {by === null ? <Circle cx="10" cy="10" r="4" /> : <Path d="M10 16V4M5.500 8.500L10 4l4.500 4.500" transform={`rotate(${-Math.round(by / 45) * 45} 10 10)`} />}
     </Svg>
   );

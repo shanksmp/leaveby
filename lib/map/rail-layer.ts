@@ -239,6 +239,8 @@ export class RailLayer implements CustomLayerInterface {
     if (this.gl && !this.broken && !this.gl.isContextLost()) { this.sendDots(); this.map.triggerRepaint(); }
   }
 
+  /** On the platform or aboard: every line in its own colour, as you'd see it. */
+  vivid = false;
   private trip: Path[] | null = null; private mine: ReturnType<typeof onPath> | null = null;
   private tripVao: WebGLVertexArrayObject | null = null; private tripBufs: WebGLBuffer[] = []; private tripLegs: { from: number; count: number }[] = [];
   /** Keeps the stretch you'll ride, the trains on it and the stations it calls at in full colour, and fades the rest. Null: everything in colour. */
@@ -439,14 +441,14 @@ export class RailLayer implements CustomLayerInterface {
     gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.DEPTH_TEST);
     const ribbon = (part: number, alpha: number) => { gl.uniform1i(this.ribbon.u.u_part, part); gl.uniform1f(this.ribbon.u.u_alpha, alpha); gl.drawElements(gl.TRIANGLES, this.ribbonCount, gl.UNSIGNED_INT, 0); };
     const useRibbon = () => {
-      gl.useProgram(this.ribbon.p); this.light.bind(this.ribbon, lit); gl.bindVertexArray(this.ribbonVao); gl.uniform1i(this.ribbon.u.u_mode, this.trip ? 1 : 0);
+      gl.useProgram(this.ribbon.p); this.light.bind(this.ribbon, lit); gl.bindVertexArray(this.ribbonVao); gl.uniform1i(this.ribbon.u.u_mode, this.trip && !this.vivid ? 1 : 0);
       gl.uniformMatrix4fv(this.ribbon.u.u_m, false, this.mf); gl.uniform1f(this.ribbon.u.u_s, track); gl.uniform1f(this.ribbon.u.u_mpp, mpp);
       gl.uniform1f(this.ribbon.u.u_close, this.flat ? 0 : Math.max(0, Math.min(1, (1.1 - mpp) / 0.6))); // slimmer stripes once the rails show
       gl.uniform1f(this.ribbon.u.u_dash, 24 * 2 ** Math.round(Math.log2(Math.max(1, mpp / 1.6))));
     };
     // Your stretch goes over the faded lines, so it wins wherever they share a track.
     const mine = (part: number, alpha: number) => {
-      if (!this.tripLegs.length) return;
+      if (!this.tripLegs.length || this.vivid) return;
       gl.bindVertexArray(this.tripVao); gl.uniform1i(this.ribbon.u.u_mode, 2); gl.uniform1i(this.ribbon.u.u_part, part); gl.uniform1f(this.ribbon.u.u_alpha, alpha);
       // Two of your trains can share a track. Each next one lies a little higher, or their colours would flicker through each other.
       this.tripLegs.forEach((leg, i) => { if (part === 1) gl.polygonOffset(-5 - i * 2, -13 - i * 6); gl.drawElements(gl.TRIANGLES, leg.count, gl.UNSIGNED_INT, leg.from * 4); });
@@ -461,7 +463,7 @@ export class RailLayer implements CustomLayerInterface {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.net.stations.length);
     };
     // 1. Anything hidden behind a building shows through it faintly, so you never lose a train.
-    if (!this.flat && zoom > 13) {
+    if (!this.flat && !this.light.eyes && zoom > 13) {
       gl.depthMask(false); gl.depthFunc(gl.GREATER);
       useRibbon(); ribbon(1, 0.72); mine(1, 0.85);
       useBox(0.95, true); drawCars();
@@ -474,9 +476,9 @@ export class RailLayer implements CustomLayerInterface {
     gl.depthMask(true);
     if (zoom > 14.2 && !this.flat) { ribbon(3, 1); ribbon(4, 1); }
     ribbon(0, 1);
-    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4); ribbon(1, 1); gl.polygonOffset(-3, -6); mine(5, 1); gl.polygonOffset(-4, -9); mine(0, 1); mine(1, 1); gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4); ribbon(1, 1); gl.polygonOffset(-3, -6); if (mpp > 0.6) mine(5, 1); /* up close it would cover the rails */ gl.polygonOffset(-4, -9); mine(0, 1); mine(1, 1); gl.disable(gl.POLYGON_OFFSET_FILL);
     if (zoom > 14.4 && !this.flat) { useBox(1); gl.bindVertexArray(this.fixVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, this.fixCount); }
-    gl.depthMask(false); drawDots(1); gl.depthMask(true);
+    if (!this.vivid) { gl.depthMask(false); drawDots(1); gl.depthMask(true); }
     useBox(1); drawCars();
     gl.bindVertexArray(null);
   }

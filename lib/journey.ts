@@ -37,7 +37,7 @@ export const calledAt = (net: Network, r: Route) => [...new Set(r.legs.flatMap((
 export const usedAt = (net: Network, r: Route) => [...new Set(r.legs.flatMap((l) => [boardAt(net, l).id, leaveAt(net, l).id]))];
 
 /** A trip you've started. The route no longer changes by itself; only its times do. */
-export type Trip = { route: Route; start: string; /** Minutes to the first station, or null with no walk to count. */ walk: number | null; /** For an address: where to get off, and the minutes from there. */ end: string | null; after: number | null; step: number; since: number };
+export type Trip = { route: Route; start: string; /** Minutes to the first station, or null with no walk to count. */ walk: number | null; /** For an address: where to get off, and the minutes from there. */ end: string | null; after: number | null; step: number; since: number; /** The train you said you're on, like "Red-812". */ aboard?: string | null };
 export type Step = { kind: "walk"; to: string | null; /** Null when the walk can't be timed. */ minutes: number | null } | { kind: "ride"; leg: number };
 /** Walk, each train in turn, then the walk to the door. `to` is null for the door. */
 export const steps = (t: Trip): Step[] => [
@@ -64,7 +64,7 @@ export function loadTrip(net: Network, now: number): Trip | null {
     if (!s || !(now - s.since < LONGEST) || !net.byId.has(s.start) || (s.end !== null && !net.byId.has(s.end))) return null;
     const legs: Leg[] = s.legs.map((l: Omit<Leg, "pattern"> & { pattern: number }) => ({ ...l, pattern: net.patterns[l.pattern] }));
     if (!legs.length || legs.some((l) => !l.pattern?.stops[l.from] || !l.pattern.stops[l.to] || l.from >= l.to)) return null;
-    const t: Trip = { route: { legs, total: s.total, hassle: s.hassle }, start: s.start, walk: s.walk, end: s.end, after: s.after, step: s.step, since: s.since };
+    const t: Trip = { route: { legs, total: s.total, hassle: s.hassle }, start: s.start, walk: s.walk, end: s.end, after: s.after, step: s.step, since: s.since, ...(typeof s.aboard === "string" ? { aboard: s.aboard } : {}) };
     return steps(t)[t.step] ? t : null;
   } catch { return null; }
 }

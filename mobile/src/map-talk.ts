@@ -1,4 +1,5 @@
 // What the app and the map page say to each other.
+import type { Guide } from "@/lib/guide";
 import type { Snapshot } from "@/lib/types";
 type Padding = { left: number; right: number; top: number; bottom: number };
 type At = { x: number; y: number };
@@ -9,6 +10,7 @@ export type MapOrder =
   | { do: "trip"; path: { pattern: number; a: number; b: number }[] | null; calls: string[] }
   | { do: "here"; at: At | null } | { do: "goal"; at: (At & { name: string }) | null } | { do: "walk"; lines: [number, number][][] }
   | { do: "show"; points: [number, number][] } | { do: "station"; id: string } | { do: "home"; id: string | null }
+  /** Your trip through your own eyes, or null for the map from above. */ | { do: "guide"; guide: Guide | null }
   | { do: "flat"; flat: boolean } | { do: "padding"; padding: Padding; /** How tall the panel is: the map credits sit just above it. */ sheet: number } | { do: "speed" };
 
 export type MapNews =

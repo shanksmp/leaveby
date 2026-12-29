@@ -12,28 +12,32 @@ import { InstrumentSans_700Bold } from "@expo-google-fonts/instrument-sans/700Bo
 import { stationAlerts } from "@/lib/alerts";
 import { usuallyBusy } from "@/lib/busy";
 import { OLD } from "@/lib/fresh";
-import { loadTrip, pieces } from "@/lib/journey";
+import { boardAt, loadTrip, pieces } from "@/lib/journey";
+import { lineName } from "@/lib/lines";
 import { decodeNetwork, type RawNetwork } from "@/lib/network";
 import { readAddress } from "@/lib/address";
-import { doorAt, placeAt, type Spot } from "@/lib/start";
+import { nextStops, type Guide } from "@/lib/guide";
+import { closest, doorAt, placeAt, type Spot } from "@/lib/start";
 import { likely, loadGoing, loadPlaces, savePlaces, type Places } from "@/lib/trip";
 import type { AlertList, Snapshot } from "@/lib/types";
 import { useFeeds, useTrip } from "@/lib/use-trip";
-import { getJson, HOST, locate, usePoll } from "./host";
+import { getJson, HOST, locate, useFollow, usePoll } from "./host";
 import type { MapNews, MapOrder } from "./map-talk";
 import TrainMap, { type MapHandle } from "./TrainMap";
 import About from "./ui/About";
 import { AlertsPanel } from "./ui/Alerts";
 import { StationBoard, TrainCard } from "./ui/Boards";
 import CommuteSign from "./ui/CommuteSign";
+import Safety from "./ui/Safety";
 import FindPanel from "./ui/FindPanel";
 import GoForm from "./ui/GoForm";
 import StartCard from "./ui/StartCard";
+import TripGo from "./ui/TripGo";
 import TripSteps from "./ui/TripSteps";
 import WalkPanel from "./ui/WalkPanel";
 import { Icon } from "./ui/bits";
 
-type Show = { kind: "none" } | { kind: "plan"; to?: string } | { kind: "find"; near?: boolean } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | { kind: "map" } | { kind: "station"; id: string } | { kind: "train"; id: string };
+type Show = { kind: "none" } | { kind: "plan"; to?: string } | { kind: "find"; near?: boolean } | { kind: "about" } | { kind: "alerts" } | { kind: "walk" } | { kind: "map" } | { kind: "station"; id: string } | { kind: "train"; id: string; /** Looking out of the front. */ front?: boolean } | { kind: "safety"; back: Show };
 const net = decodeNetwork(require("../../public/network.json") as RawNetwork); // inside the app, so the first screen never waits for it
 const valid = (id: string) => net.byId.has(id) || readAddress(id) !== null;
 const INK = "#13222a", PAPER = "#fbfcfb";
@@ -86,12 +90,25 @@ function Main({ calm }: { calm: boolean }) {
     return () => { up.remove(); down.remove(); };
   }, []);
   const padding = { left: 0, right: 0, top: safe.top + 50, bottom: Math.min(height * 0.55, sheet) }, bottom = padding.bottom;
-  const stationId = view.kind === "station" ? view.id : null, rideId = view.kind === "train" ? view.id : null;
+  // On the way: one step at a time, seen through your own eyes unless you'd rather look from above.
+  const scene = view.kind === "safety" ? view.back : view; // the map stays put behind the safety panel
+  const [eyes, setEyes] = useState(!calm), [long, setLong] = useState(false), started = !!(trip && going && to && scene.kind === "none"), short = started && !long;
+  const fix = useFollow(started && stage?.kind === "walk"), foot = stage?.kind === "walk" ? (stage.to ? route : lastWalk) : null, aboard = stage?.kind === "ride" ? trip?.aboard ?? null : null;
+  const guide = useMemo((): Guide | null => {
+    if (scene.kind === "train" && scene.front && !flat) return { kind: "aboard", train: scene.id };
+    if (!short || !eyes || flat || !stage || !trip) return null;
+    if (stage.kind === "walk") return foot ? { kind: "walk", line: foot.line, at: fix } : null;
+    if (aboard) return { kind: "aboard", train: aboard };
+    const leg = trip.route.legs[stage.leg]; return { kind: "wait", pattern: leg.pattern.index, s: leg.pattern.stops[leg.from].s };
+  }, [short, eyes, flat, stage?.kind, trip, foot, fix, aboard, scene]); // eslint-disable-line react-hooks/exhaustive-deps
+  const guided = guide !== null,  seen = !!aboard && !!snap?.trains.some((x) => `${x.line}-${x.run}` === aboard);
+  const stationId = view.kind === "station" ? view.id : null, rideId = scene.kind === "train" ? (scene.front && !flat ? null : scene.id) : short && !guided && seen ? aboard : null;
   const boards = useFeeds(HOST, stationId ? [stationId] : [], now);
   const ends = to ? [from, exit?.station ?? (target ? null : to), ...(drawn?.used ?? [])].filter((x) => x !== null).join() : "", marked = useMemo(() => (ends ? [...new Set(ends.split(","))] : []), [ends]);
   const spotShown = near && near !== "looking" && (view.kind === "find" || view.kind === "station") ? near.spot : origin;
   useEffect(() => { if (ready && !keys) order({ do: "padding", padding, sheet }); }, [ready, bottom, sheet, keys, safe.top]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready && snap) order({ do: "snapshot", snap }); }, [ready, snap, order]);
+  useEffect(() => { if (ready) order({ do: "guide", guide }); }, [ready, guide, order]);
   useEffect(() => { if (ready) order({ do: "ride", id: rideId }); }, [ready, rideId, order]);
   useEffect(() => { if (ready) order({ do: "mark", trip: marked, selected: stationId }); }, [ready, marked, stationId, order]);
   useEffect(() => { if (ready) order({ do: "trip", path: drawn?.path.map((p) => ({ ...p, pattern: p.pattern.index })) ?? null, calls: drawn?.calls ?? [] }); }, [ready, drawn, order]);
@@ -104,16 +121,17 @@ function Main({ calm }: { calm: boolean }) {
     if (line) show(line); else if (route) show(route.line); else order({ do: "home", id: from });
   };
   const whole = useRef(() => {}); whole.current = () => { if (drawn) show([...drawn.path.flatMap((p) => pieces(p, 8).flatMap((x) => x.points)), ...feet.flat()]); };
-  useEffect(() => { if ((trip || goal) && ready && latest.current.view.kind === "none") look.current(); }, [trip, goal, going, ready]);
+  useEffect(() => { if ((trip || goal) && ready && !guided && !rideId && latest.current.view.kind === "none") look.current(); }, [trip, goal, going, ready, guided, rideId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (view.kind === "walk") look.current(); if (view.kind === "map") { whole.current(); return () => look.current(); } }, [view.kind, ready]);
   useEffect(() => { if (ready && stationId) order({ do: "station", id: stationId }); }, [ready, stationId, order]);
 
   const onNews = (n: MapNews) => {
     if (n.kind === "ready") { setReady((x) => x + 1); setPicture(true); }
+    else if (guided && (n.kind === "train" || n.kind === "station")) return; // a finger looking round isn't a tap on a train
     else if (n.kind === "train") setView({ kind: "train", id: n.id });
     else if (n.kind === "station") setView({ kind: "station", id: n.id });
     else if (n.kind === "empty") { if (view.kind === "station") close(); }
-    else if (n.kind === "gone") { close(); setNote("That train finished its run."); }
+    else if (n.kind === "gone") { if (view.kind !== "train") return; close(); setNote("That train finished its run."); }
     else if (n.kind === "slow") { setFlat(true); setNote("Switched to the lighter 2D map to keep things smooth."); }
     else if (n.kind === "picture") setPicture(n.ok);
     else if (__DEV__) console.log("[map]", JSON.stringify(n));
@@ -127,8 +145,18 @@ function Main({ calm }: { calm: boolean }) {
     locate().then((spot) => setNear((n) => (n === "looking" ? { spot, address: null } : n)), (e: Error) => { setNear((n) => (n === "looking" ? null : n)); setNearLost(e.message.replace("Pick your start station instead.", "Type an address or a station instead.")); });
   };
   const find = (me = false) => { setNear(null); setNearLost(""); setView({ kind: "find", near: me }); if (me) nearMe(); };
+  const arrived = () => { t.go(null); setNote("You're there. Have a good one."); };
+  // What to tell 911, from the train or station on screen. It stays on the phone.
+  const openSafety = () => setView((v) => (v.kind === "safety" ? v.back : { kind: "safety", back: v }));
+  const place = () => {
+    const on = aboard ?? (scene.kind === "train" ? scene.id : null), x = on && !paused ? snap?.trains.find((y) => `${y.line}-${y.run}` === on) : null;
+    if (x) return { train: true, say: `${aboard ? "" : "If you're on the train you're following: "}CTA ${lineName(x.line)} train toward ${x.dest}, next stop ${net.stations[net.byId.get(x.nextStation) ?? -1]?.name ?? "unknown"}, run ${x.run}` };
+    const id = scene.kind === "station" ? scene.id : trip && stage?.kind === "ride" ? boardAt(net, trip.route.legs[stage.leg]).id : null;
+    if (id) return { train: false, say: `CTA ${placeAt(net, id).name} station, ${net.stations[net.byId.get(id)!].lines.map(lineName).join(" and ")}` };
+    const at = fix ?? t.spot, near1 = at && closest(net, at, 1)[0]; return near1 ? { train: false, say: `Near CTA ${near1.name} station` } : null;
+  };
   const switchView = () => { const f = !flat; setFlat(f); order({ do: "flat", flat: f }); localStorage.setItem("leaveby.view", f ? "2d" : "3d"); };
-  const train = rideId ? snap?.trains.find((x) => `${x.line}-${x.run}` === rideId) : undefined, station = stationId ? net.stations[net.byId.get(stationId)!] : null;
+  const train = view.kind === "train" ? snap?.trains.find((x) => `${x.line}-${x.run}` === view.id) : undefined, station = stationId ? net.stations[net.byId.get(stationId)!] : null;
 
   return (
     <View style={s.app}>
@@ -144,9 +172,10 @@ function Main({ calm }: { calm: boolean }) {
         {troubles > 0 && <Pressable accessibilityRole="button" hitSlop={8} style={[s.pill, s.amber]} onPress={() => (view.kind === "alerts" ? close() : openAlerts())}><Text style={s.pillText} maxFontSizeMultiplier={1.3}>{troubles} {troubles === 1 ? "alert" : "alerts"}</Text></Pressable>}
       </View>
 
-      <View style={[s.tools, { top: safe.top + 50 }]} pointerEvents="box-none">
+      <View style={[s.tools, { top: safe.top + 50 }, height - sheet - safe.top - 50 < 4 * 52 + 36 && { width: 96, flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end" }]} pointerEvents="box-none">
         <Tool label="Find a station" onPress={() => find()}><Icon name="search" /></Tool>
         <Tool label={from ? "Back to my trip" : "Back to the Loop"} onPress={() => { close(); look.current(); }}><Icon name="home" /></Tool>
+        <Tool label="Safety help" onPress={openSafety}><Icon name="safety" /></Tool>
         <Tool label={flat ? "Switch to the 3D map" : "Switch to the 2D map"} onPress={switchView}><Text style={s.word} maxFontSizeMultiplier={1.2}>{flat ? "3D" : "2D"}</Text></Tool>
       </View>
 
@@ -154,6 +183,7 @@ function Main({ calm }: { calm: boolean }) {
 
       <View style={[s.dock, { backgroundColor: view.kind === "map" ? "transparent" : view.kind === "none" ? INK : PAPER, bottom: keys, maxHeight: keys ? height - keys - safe.top - 8 : height * 0.62 }]} onLayout={(e) => { if (!keys) setSheet(e.nativeEvent.layout.height); }}>
         <ScrollView keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={{ paddingBottom: keys ? 8 : Math.max(0, safe.bottom - 12), gap: 8 }}>
+          {view.kind === "safety" && <Safety where={place()} onClose={openSafety} />}
           {view.kind === "about" && <About live={live} onAlerts={openAlerts} onClose={close} />}
           {view.kind === "alerts" && <AlertsPanel data={notices.data} failed={notices.failed} live={live} onClose={close} />}
           {view.kind === "find" && <FindPanel net={net} near={near} problem={nearLost} auto={!view.near} onNear={nearMe} onClose={close} onStation={(id) => setView({ kind: "station", id })}
@@ -161,19 +191,22 @@ function Main({ calm }: { calm: boolean }) {
             onGo={near && near !== "looking" && near.address ? () => setView({ kind: "plan", to: near.address! }) : null} />}
           {station && <StationBoard station={station} feed={boards.at(station.id)} now={now} onClose={close} onRide={ride} busy={usuallyBusy(station.id, now, net.holidays)} holidays={net.holidays}
             alerts={stationAlerts(station, alerts)} onAlerts={openAlerts} onGo={() => setView({ kind: "plan", to: station.id })} onUpdate={boards.refresh} />}
-          {train && <TrainCard train={train} next={net.stations[net.byId.get(train.nextStation) ?? -1]} now={now} onClose={close} onStation={(id) => setView({ kind: "station", id })} />}
+          {train && <TrainCard train={train} stops={nextStops(net, train, now)} now={now} front={flat ? null : !!(view.kind === "train" && view.front)} onFront={() => setView((v) => (v.kind === "train" ? { ...v, front: !v.front } : v))} onClose={close} onStation={(id) => setView({ kind: "station", id })} onSafety={openSafety} />}
           {view.kind === "map" && <Pressable accessibilityRole="button" style={s.back} onPress={close}><Text style={s.backText}>Back to my trip</Text></Pressable>}
           {view.kind === "walk" && parts.length > 0 && <WalkPanel parts={parts} onShow={(w) => show(w.line)} onClose={close} />}
           {view.kind === "plan" && <GoForm key={t.lost ?? view.to ?? ""} net={net} going={going} aim={view.to ?? null} places={places} problem={t.lost} onGo={t.go} onCancel={() => { if (t.lost) t.go(null); else close(); }}
             onForget={() => { const none = { home: null, work: null }; setPlaces(none); savePlaces(none); }} />}
-          {view.kind === "none" && (going && to && trip ? (
+          {view.kind === "none" && (going && to && trip && short ? (
+            <TripGo net={net} now={now} trip={trip} to={placeAt(net, to).name} feed={t.boardNow ? t.arrivals.at(t.boardNow) : null} arriving={t.offNow ? t.arrivals.at(t.offNow) : null} foot={foot} at={fix} trains={paused ? null : snap}
+              eyes={flat ? null : eyes} onEyes={() => setEyes(!eyes)} onTrip={t.setTrip} onDone={arrived} onDetails={() => setLong(true)} onStop={() => t.setTrip(null)} />
+          ) : going && to && trip ? (
             <TripSteps net={net} now={now} trip={trip} to={placeAt(net, to).name} feed={t.boardNow ? t.arrivals.at(t.boardNow) : null} before={trip.walk === null ? null : route} after={lastWalk} alerts={t.mineAlerts.trouble} sooner={t.sooner}
-              onStep={(step) => t.setTrip({ ...trip, step })} onStop={() => t.setTrip(null)} onDone={() => { t.go(null); setNote("You're there. Have a good one."); }} onRide={ride} onWalk={() => setView({ kind: "walk" })} onShow={() => setView({ kind: "map" })} onAlerts={openAlerts} onUpdate={refresh} />
+              onShort={() => setLong(false)} onStep={(step) => t.setTrip({ ...trip, step, aboard: null })} onStop={() => t.setTrip(null)} onDone={arrived} onRide={ride} onWalk={() => setView({ kind: "walk" })} onShow={() => setView({ kind: "map" })} onAlerts={openAlerts} onUpdate={refresh} />
           ) : going && to ? (
             <CommuteSign net={net} now={now} from={t.beside ? null : from} to={to} walk={plan?.start.walk ?? t.options[0]?.walk ?? null} off={plan && exit ? { station: exit.station, walk: exit.walk, door: doorAt(plan) } : null} places={places}
               result={result?.kind === "none" && t.old && !t.lostTimes ? null : result} asOf={t.asOf} old={t.old ? t.lists.find((f) => f.data && f.old)!.failed ?? "waiting" : null} lost={t.lostTimes}
               problem={t.here && !t.spot ? "Finding your nearest station…" : t.waiting && !t.beside ? "Finding the way there…" : null} alerts={t.mineAlerts} around={t.around} checked={notices.data ? "yes" : notices.failed ? "failed" : "waiting"}
-              onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null} other={t.other && !t.beside ? t.other : null} route={drawn?.route ?? null} walks={feet} onStart={t.start} onShow={() => setView({ kind: "map" })} onUpdate={refresh}
+              onAlerts={openAlerts} onWalk={parts.length ? () => setView({ kind: "walk" }) : null} other={t.other && !t.beside ? t.other : null} route={drawn?.route ?? null} walks={feet} onStart={() => { setLong(false); t.start(); }} onShow={() => setView({ kind: "map" })} onUpdate={refresh}
               onSwitch={t.switchPlan} onFlip={t.flip} onEdit={() => setView({ kind: "plan" })} onEnd={() => t.go(null)} onRide={ride} onSave={(as) => { const p = { ...places, [as]: to }; setPlaces(p); savePlaces(p); }} />
           ) : <StartCard net={net} places={places} onPlan={() => setView({ kind: "plan" })} onNear={() => find(true)} onPick={(id) => t.go({ to: id, from: "here" })} />)}
         </ScrollView>

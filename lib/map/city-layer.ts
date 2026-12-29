@@ -98,6 +98,8 @@ export class CityLight {
   calm = false;
   /** Riding a train: buildings are cut down to a floor or two, so nothing hides it. */
   low: false | "tracks" | "street" = false;
+  /** Seen from eye level: the city stands at full height around you. */
+  eyes = false;
   private cap = TALL; private capAt = 0;
   /** The 2D view has no height, so no light either. */
   flat = false;
@@ -180,13 +182,13 @@ export class CityLight {
     this.eye = eyeOf(m);
     // The city sinks as you come close, and on a train goes down below the tracks. No building ever reaches up past the camera.
     const t = Math.max(0, Math.min(1, (zoom - SINK[0]) / (SINK[1] - SINK[0]))), tall = Math.log2(Math.max(LOW, Math.min(TALL, this.eye[2] * 0.85)));
-    const now = performance.now(), want = this.low === "street" ? 0 : this.low ? Math.log2(LOW) : tall + (Math.log2(LOW) - tall) * t, was = Math.log2(this.cap);
+    const now = performance.now(), want = this.low === "street" ? 0 : this.low ? Math.log2(LOW) : this.eyes ? Math.log2(TALL) : tall + (Math.log2(LOW) - tall) * t, was = Math.log2(this.cap);
     this.cap = 2 ** (this.calm || !this.capAt ? want : was + (want - was) * Math.min(1, ((now - this.capAt) / 1000) * 3.2)); this.capAt = now;
     const c = this.map.getCenter(), cx = (((180 + c.lng) / 360) - ORIGIN_MERC.x) / METRE;
     const cy = (ORIGIN_MERC.y - (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (c.lat * Math.PI) / 360))) / 360) / METRE;
-    this.far = Math.hypot(this.eye[0] - cx, this.eye[1] - cy, this.eye[2]);
+    this.far = Math.hypot(this.eye[0] - cx, this.eye[1] - cy, this.eye[2]); if (this.eyes) this.far = Math.max(this.far, 900);
     // Shadows cover a square a little ahead of the middle of the picture. It is redrawn only after moving some way.
-    const half = 1150 * 2 ** (Math.ceil(Math.log2(mpp) * 2) / 2), ahead = half * 0.3, dx = cx - this.eye[0], dy = cy - this.eye[1], l = Math.hypot(dx, dy) || 1;
+    const half = 1150 * 2 ** (Math.ceil(Math.log2(this.eyes ? Math.max(mpp, 0.4) : mpp) * 2) / 2), ahead = half * 0.3, dx = cx - this.eye[0], dy = cy - this.eye[1], l = Math.hypot(dx, dy) || 1;
     const x = cx + (l > 1 ? (dx / l) * ahead : 0), y = cy + (l > 1 ? (dy / l) * ahead : 0);
     const key = [half, this.grow.toFixed(2), Math.round(Math.log2(this.cap) * 5), Math.round(zoom * 3), this.level, this.buildings.map((s) => s.tile.join()).join(";")].join("|");
     const moved = Math.max(Math.abs(x - this.area[0]), Math.abs(y - this.area[1])) > half * 0.14;

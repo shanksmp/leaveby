@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dodged, toAvoid, tripAlerts } from "./alerts";
 import { blind, Lost, missed, NOTHING, received, usable, type Feed } from "./fresh";
-import { boardAt, calledAt, pathOf, routeKey, saveTrip, steps, usedAt, type Trip } from "./journey";
+import { boardAt, calledAt, leaveAt, pathOf, routeKey, saveTrip, steps, usedAt, type Trip } from "./journey";
 import { LINES } from "./lines";
 import type { Network } from "./network";
 import { answer, findRoutes, via, type Answer, type Route } from "./plan";
@@ -82,8 +82,8 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
   const hubs = [...kept.current.via, ...ways.flatMap((w) => w.routes.map((r) => ({ r, t: r.total + r.hassle + (w.start.walk ?? 0) * 60 }))).sort((a, b) => a.t - b.t).flatMap(({ r }) => via(net!, r))].filter((id, i, all) => all.indexOf(id) === i).slice(0, 2);
   // On the way, only the station of the step you're on, plus the plan until you've reached the first train.
   const stage = trip && steps(trip)[trip.step], legNow = trip && stage ? (stage.kind === "ride" ? stage.leg : stage.to ? 0 : null) : null;
-  const boardNow = net && trip && legNow !== null ? boardAt(net, trip.route.legs[legNow]).id : null, setOff = trip && !(stage?.kind === "walk" && stage.to);
-  const arrivals = useFeeds(host, [...(boardNow ? [boardNow] : []), ...(setOff ? [] : [...options.map((s) => s.station), ...hubs])], now);
+  const boardNow = net && trip && legNow !== null && !trip.aboard ? boardAt(net, trip.route.legs[legNow]).id : null, offNow = net && trip?.aboard && legNow !== null ? leaveAt(net, trip.route.legs[legNow]).id : null, setOff = trip && !(stage?.kind === "walk" && stage.to);
+  const arrivals = useFeeds(host, [...(boardNow ? [boardNow] : []), ...(offNow ? [offNow] : []), ...(setOff ? [] : [...options.map((s) => s.station), ...hubs])], now);
   const due = Object.fromEntries(hubs.concat(options.map((s) => s.station)).flatMap((id) => { const d = arrivals.at(id).data; return d ? [[id, d.arrivals]] : []; }));
   const plans = ways.map((w) => { const d = arrivals.at(w.start.station).data; return { ...w, result: net && d && now ? answer(net, w.routes, d.arrivals, w.start.walk, now, w.replan, due) : null }; });
   // Compare once every station has answered, so the first reply doesn't win by default.
@@ -126,5 +126,5 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
   const flip = () => { const back = here ? from : from1; if (back && to) go({ to: back, from: to }); };
   /** Opens a trip kept from before, or the likely one, with a position if we already have it. */
   const open = useCallback((g: Going | null, t: Trip | null, at?: Spot | null) => { setGoing(g); if (t) setTrip1(t); if (at) { seen.current = Date.now(); setSpot(at); } }, []);
-  return { going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, plans, settled, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, switchPlan, flip, hubKey };
+  return { going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, plans, settled, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, /** Once aboard: the station where you get off. */ offNow, switchPlan, flip, hubKey };
 }

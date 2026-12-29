@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { View } from "react-native";
 import { T, Button, Tap } from "./controls";
 import { colors as c, s } from "./theme";
 import { fullName } from "@/lib/start";
 import { clock } from "@/lib/chicago";
 import { LINES, lineName } from "@/lib/lines";
+import type { Coming } from "@/lib/guide";
 import type { Busy } from "@/lib/busy";
 import type { Station } from "@/lib/network";
 import type { Alert, Arrival, LineId, TrainReport } from "@/lib/types";
@@ -59,22 +61,33 @@ export function StationBoard({ station, feed, now, holidays, alerts, busy, onClo
   );
 }
 
-export function TrainCard({ train, next, now, onClose, onStation }: {
-  train: TrainReport; next: Station | undefined; now: number; onClose(): void; onStation(id: string): void;
+/** The train you're following: where it stops next, and when. */
+export function TrainCard({ train, stops, now, front, onFront, onClose, onStation, onSafety }: {
+  train: TrainReport; stops: Coming[]; now: number; /** Looking out of the front, or null on the flat map. */ front: boolean | null; onFront(): void; onClose(): void; onStation(id: string): void; onSafety(): void;
 }) {
+  const [all, setAll] = useState(false), color = LINES[train.line].color, soon = (x: Coming) => (x.at < now + 20e3 ? "Arriving" : `${x.sure ? "" : "about "}${Math.max(1, Math.round((x.at - now) / 60e3))} min`);
+  const dot = (first: boolean) => <View style={{ width: 14, height: 14, borderRadius: 7, borderWidth: 3, borderColor: color, backgroundColor: first ? color : c.paper }} />;
   return (
-    <View style={[s.panel, { borderTopWidth: 9, borderTopColor: LINES[train.line].color }]}>
-      <View style={s.row}>
-        <T accessibilityRole="header" style={[s.heading, s.grow]}>{lineName(train.line)} to {train.dest}</T>
-        <Tap label="Get off this train" onPress={onClose} style={{ alignItems: "center" }}><Icon name="close" /></Tap>
+    <View style={[s.panel, { borderTopWidth: 9, borderTopColor: color }]}>
+      <View style={[s.row, { flexWrap: "nowrap" }]}>
+        <T accessibilityRole="header" style={[s.heading, { flex: 1 }]} maxFontSizeMultiplier={1.5}>{lineName(train.line)} to {train.dest}</T>
+        <Tap label="Stop following this train" onPress={onClose} style={{ alignItems: "center" }}><Icon name="close" /></Tap>
       </View>
+      {train.delayed && <T style={s.bold}>Reported running late.</T>}
+      {!all && stops.length > 0 && <View style={{ flexDirection: "row" }}>
+        <View style={{ position: "absolute", left: 6, right: stops.length > 3 ? 0 : `${100 / Math.min(3, stops.length)}%`, top: 5, height: 4, backgroundColor: color }} />
+        {stops.slice(0, 3).map((x, i) => <Tap key={x.id} label={`${x.name}, ${soon(x)}`} onPress={() => onStation(x.id)} style={{ flex: 1, justifyContent: "flex-start", paddingRight: 8, gap: 4 }}>
+          {dot(!i)}<T style={s.semi} maxFontSizeMultiplier={1.3}>{x.name}</T><T fine maxFontSizeMultiplier={1.3}>{soon(x)}</T></Tap>)}
+      </View>}
+      {all && <View>{stops.map((x, i) => <Tap key={`${x.id}${i}`} label={`${x.name}, ${soon(x)}`} onPress={() => onStation(x.id)} style={[s.row, { flexWrap: "nowrap" }]}>
+        {i < stops.length - 1 && <View style={{ position: "absolute", left: 5, top: 22, height: "100%", width: 4, backgroundColor: color }} />}
+        {dot(!i)}<T style={[s.grow, !i && s.bold]}>{x.name}</T><T>{soon(x)}</T></Tap>)}</View>}
       <View style={s.row}>
-        <T>Next stop</T>
-        {next && <Button plain label={fullName(next)} onPress={() => onStation(next.id)} />}
-        <T style={s.heading}>{train.arrives < now + 20e3 ? "Arriving" : due(train.arrives, now)}</T>
+        {front !== null && <Button primary style={s.grow} onPress={onFront} label={front ? "See from outside" : "Ride up front"} />}
+        <Button style={s.grow} onPress={onSafety} label="Safety help" />
       </View>
-      <T fine>Run {train.run}. {train.delayed ? "Reported running late. " : ""}Position is approximate.</T>
-      <T fine>Drag or twist the map to look around the train.</T>
+      {stops.length > 3 && <Button plain onPress={() => setAll(!all)} label={all ? "Show fewer stops" : `All ${stops.length} stops`} />}
+      <T fine>Run {train.run}. Position is approximate. &quot;About&quot; times come from the usual running time.</T>
     </View>
   );
 }
