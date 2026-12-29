@@ -34,6 +34,7 @@ void main(){
   if(u_part==0){ lateral=side*half_; }                       // steel deck
   else if(u_part==1){ lateral=slot*w+side*w*.5; z+=.35; }    // colour stripe
   else if(u_part==2){ lateral=side*half_*1.05; z=0.; }       // shadow on the street
+  else if(u_part==5){ lateral=side*(half_*1.12+2.2); z+=.1; } // white edge around your trip
   else { lateral=(u_part==3?-1.:1.)*half_; z-=side>0.?1.7:0.; } // deck edge
   vec2 p=a_pos.xy+a_right*lateral*u_s;
   if(u_part==2) p+=vec2(.57,.74)*a_pos.z;
@@ -54,7 +55,8 @@ vec2 rails(){
 }
 void main(){
   vec3 c; float a=u_alpha;
-  if(u_part==1){
+  if(u_part==5) c=vec3(1.);
+  else if(u_part==1){
     c=v_color;
     if(v_under>.5){ if(fract(v_along/u_dash)>(u_mode==2?.72:.6)) discard; a*=u_mode==2?1.:u_mode==1?.4:.62; }
     else c=mix(c,vec3(.86,.89,.9),rails().x*.8);
@@ -64,7 +66,7 @@ void main(){
     else if(u_part==2){ c=vec3(.16,.24,.28); a*=.2; }
     else c=vec3(.19,.23,.26);
   }
-  if(u_fx>.5&&v_under<.5&&u_part!=2){
+  if(u_fx>.5&&v_under<.5&&u_part!=2&&u_part!=5){
     vec3 n=u_part>2?vec3(0.):vec3(0.,0.,1.), v=normalize(u_eye-v_p);
     c*=mix(u_part==1?.8:.64,1.,sunlit(v_p,vec3(0.,0.,1.)))*mix(1.,open(v_p,vec3(0.,0.,1.)),u_part==1?.2:.55);
     if(u_part==1) c+=vec3(.8,.9,1.)*rim(n,v)*.1;
@@ -238,7 +240,7 @@ export class RailLayer implements CustomLayerInterface {
   }
 
   private trip: Path[] | null = null; private mine: ReturnType<typeof onPath> | null = null;
-  private tripVao: WebGLVertexArrayObject | null = null; private tripBufs: WebGLBuffer[] = []; private tripCount = 0;
+  private tripVao: WebGLVertexArrayObject | null = null; private tripBufs: WebGLBuffer[] = []; private tripLegs: { from: number; count: number }[] = [];
   /** Keeps the stretch you'll ride, the trains on it and the stations it calls at in full colour, and fades the rest. Null: everything in colour. */
   setTrip(trip: Path[] | null, calls: string[]) {
     this.trip = trip; this.mine = trip && onPath(trip);
@@ -250,23 +252,24 @@ export class RailLayer implements CustomLayerInterface {
   /** One wide stripe down the middle of the tracks, whichever lines share them. */
   private buildTrip(gl: WebGL2RenderingContext) {
     if (this.tripVao) { gl.deleteVertexArray(this.tripVao); this.tripBufs.forEach((b) => gl.deleteBuffer(b)); this.tripVao = null; this.tripBufs = []; }
-    this.tripCount = 0; if (!this.trip) return;
+    this.tripLegs = []; if (!this.trip) return;
     const v: number[] = [], idx: number[] = [], at = {} as TrackPoint;
     for (const path of this.trip) {
-      const c = rgbOf[path.pattern.line]; let prev = -1;
+      const c = rgbOf[path.pattern.line], from = idx.length; let prev = -1;
       for (const s of samples(path, 4)) {
         trackPoint(path.pattern, s, at); const n = v.length / 14;
         for (const side of [-1, 1]) v.push(at.x, at.y, Math.max(0.2, at.z), at.dy, -at.dx, side, 0, 1, at.wide, ...c, at.under ? 1 : 0, s);
         if (prev >= 0) idx.push(prev, prev + 1, n, n, prev + 1, n + 1);
         prev = n;
       }
+      this.tripLegs.push({ from, count: idx.length - from });
     }
     this.tripVao = gl.createVertexArray()!; gl.bindVertexArray(this.tripVao);
     const verts = gl.createBuffer()!, order = gl.createBuffer()!; this.tripBufs = [verts, order];
     gl.bindBuffer(gl.ARRAY_BUFFER, verts); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     [[3, 0], [2, 3], [4, 5], [3, 9], [2, 12]].forEach(([size, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, 56, from * 4); });
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
-    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null); this.tripCount = idx.length;
+    gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
   /** Set when this device can't do our drawing. Trains still move and can be tapped; simple shapes are drawn instead. */
@@ -443,9 +446,10 @@ export class RailLayer implements CustomLayerInterface {
     };
     // Your stretch goes over the faded lines, so it wins wherever they share a track.
     const mine = (part: number, alpha: number) => {
-      if (!this.tripCount) return;
+      if (!this.tripLegs.length) return;
       gl.bindVertexArray(this.tripVao); gl.uniform1i(this.ribbon.u.u_mode, 2); gl.uniform1i(this.ribbon.u.u_part, part); gl.uniform1f(this.ribbon.u.u_alpha, alpha);
-      gl.drawElements(gl.TRIANGLES, this.tripCount, gl.UNSIGNED_INT, 0);
+      // Two of your trains can share a track. Each next one lies a little higher, or their colours would flicker through each other.
+      this.tripLegs.forEach((leg, i) => { if (part === 1) gl.polygonOffset(-5 - i * 2, -13 - i * 6); gl.drawElements(gl.TRIANGLES, leg.count, gl.UNSIGNED_INT, leg.from * 4); });
     };
     const useBox = (alpha: number, ghost = false) => { gl.useProgram(this.box.p); this.light.bind(this.box, lit); gl.uniformMatrix4fv(this.box.u.u_m, false, this.mf); gl.uniform1f(this.box.u.u_alpha, alpha); gl.uniform1i(this.box.u.u_ghost, ghost ? 1 : 0); };
     const drawCars = () => { const near = mpp < CLOSE; gl.bindVertexArray(near ? this.nearVao : this.carVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, near ? this.nearCount : 30, this.cars); };
@@ -470,7 +474,7 @@ export class RailLayer implements CustomLayerInterface {
     gl.depthMask(true);
     if (zoom > 14.2 && !this.flat) { ribbon(3, 1); ribbon(4, 1); }
     ribbon(0, 1);
-    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4); ribbon(1, 1); gl.polygonOffset(-3, -6); mine(0, 1); gl.polygonOffset(-4, -10); mine(1, 1); gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4); ribbon(1, 1); gl.polygonOffset(-3, -6); mine(5, 1); gl.polygonOffset(-4, -9); mine(0, 1); mine(1, 1); gl.disable(gl.POLYGON_OFFSET_FILL);
     if (zoom > 14.4 && !this.flat) { useBox(1); gl.bindVertexArray(this.fixVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, this.fixCount); }
     gl.depthMask(false); drawDots(1); gl.depthMask(true);
     useBox(1); drawCars();

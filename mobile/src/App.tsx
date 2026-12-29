@@ -105,7 +105,7 @@ function Main({ calm }: { calm: boolean }) {
   };
   const whole = useRef(() => {}); whole.current = () => { if (drawn) show([...drawn.path.flatMap((p) => pieces(p, 8).flatMap((x) => x.points)), ...feet.flat()]); };
   useEffect(() => { if ((trip || goal) && ready && latest.current.view.kind === "none") look.current(); }, [trip, goal, going, ready]);
-  useEffect(() => { if (view.kind === "walk") look.current(); if (view.kind === "map") { whole.current(); return () => look.current(); } }, [view.kind]);
+  useEffect(() => { if (view.kind === "walk") look.current(); if (view.kind === "map") { whole.current(); return () => look.current(); } }, [view.kind, ready]);
   useEffect(() => { if (ready && stationId) order({ do: "station", id: stationId }); }, [ready, stationId, order]);
 
   const onNews = (n: MapNews) => {

@@ -3,7 +3,7 @@
 // Those are MapLibre internals: if a future version moves them, `ready` stays false and the plain map shows instead.
 import type { CustomLayerInterface, Map as MapView } from "maplibre-gl";
 import { METRE, ORIGIN_MERC } from "../geo";
-import { type Program, program } from "./gl";
+import { type Program, comparesDepth, program } from "./gl";
 import { LIGHT, SUN, TALL } from "./light";
 import { LOW, SINK } from "./style";
 import { surfaceTextures } from "./textures";
@@ -261,7 +261,9 @@ function target(gl: WebGL2RenderingContext, w: number, h: number, kind: "shadow"
   gl.bindTexture(gl.TEXTURE_2D, tex); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   set(gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); set(gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); set(gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   if (kind === "shadow") {
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h); set(gl.TEXTURE_MIN_FILTER, gl.LINEAR); set(gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); set(gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+    if (comparesDepth(gl)) { set(gl.TEXTURE_MIN_FILTER, gl.LINEAR); set(gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); set(gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL); }
+    else { set(gl.TEXTURE_MIN_FILTER, gl.NEAREST); set(gl.TEXTURE_MAG_FILTER, gl.NEAREST); }
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
   } else {
     gl.texStorage2D(gl.TEXTURE_2D, kind === "heights" ? 8 : 1, gl.RGBA8, w, h); set(gl.TEXTURE_MIN_FILTER, kind === "heights" ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);

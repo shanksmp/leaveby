@@ -6,7 +6,14 @@ export const TALL = 520; // metres: nothing in Chicago is taller
 
 export const LIGHT = `
 const vec3 SUN=vec3(${SUN.map((v) => v.toFixed(5)).join(",")});
-uniform highp sampler2DShadow u_shade; uniform highp sampler2DShadow u_shade_cars; uniform sampler2D u_tall; uniform highp sampler2DArray u_tex;
+#ifdef RAW_DEPTH
+#define SHADE highp sampler2D
+float clear(SHADE t, vec3 q){ return q.z<=textureLod(t,q.xy,0.).r?1.:0.; }
+#else
+#define SHADE highp sampler2DShadow
+float clear(SHADE t, vec3 q){ return texture(t,q); }
+#endif
+uniform SHADE u_shade; uniform SHADE u_shade_cars; uniform sampler2D u_tall; uniform highp sampler2DArray u_tex;
 uniform mat4 u_sun; uniform vec4 u_area; uniform vec3 u_eye; uniform float u_far; uniform float u_time; uniform float u_fx;
 // u_area: centre x, centre y, half size in metres, size of one shadow texel in metres.
 float inside(vec2 p){ vec2 d=abs(p-u_area.xy)/u_area.z; return 1.-smoothstep(.82,.98,max(d.x,d.y)); }
@@ -17,8 +24,8 @@ float sunlit(vec3 p, vec3 n){
   float edge=inside(p.xy); if(edge<=0.) return 1.;
   vec3 q=(u_sun*vec4(p+n*(u_area.w*1.3+.25),1.)).xyz*.5+.5; q.z-=.0006;
   float r=max(1.5,1.1/u_area.w)/2048., s=0.;
-  for(int i=0;i<8;i++) s+=texture(u_shade,vec3(q.xy+DISC[i]*r,q.z));
-  float c=0.; for(int i=0;i<8;i+=2) c+=texture(u_shade_cars,vec3(q.xy+DISC[i]*r*.7,q.z));
+  for(int i=0;i<8;i++) s+=clear(u_shade,vec3(q.xy+DISC[i]*r,q.z));
+  float c=0.; for(int i=0;i<8;i+=2) c+=clear(u_shade_cars,vec3(q.xy+DISC[i]*r*.7,q.z));
   return 1.-edge*(1.-min(s/8.,c/4.));
 }
 float tall(vec2 p, float lod){ float h=textureLod(u_tall,(p-u_area.xy)/u_area.z*.5+.5,lod).r; return h*h*${TALL}.; }
@@ -46,7 +53,7 @@ vec4 haze(vec3 p){
   float beam=.5;
   if(u_fx>1.5){ // light shafts: is the air on the way to this point in the sun?
     vec3 q=p-ray*min(d,260.)/6.*.5; beam=0.;
-    for(int i=0;i<6;i++){ beam+=mix(1.,texture(u_shade,(u_sun*vec4(q,1.)).xyz*.5+.5),inside(q.xy)); q-=ray*min(d,260.)/6.; }
+    for(int i=0;i<6;i++){ beam+=mix(1.,clear(u_shade,(u_sun*vec4(q,1.)).xyz*.5+.5),inside(q.xy)); q-=ray*min(d,260.)/6.; }
     beam/=6.; t+=.05*layer*drift*2.;
   }
   float glow=pow(max(0.,dot(ray,normalize(vec3(SUN.xy,-.1)))),4.);

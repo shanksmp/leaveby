@@ -284,11 +284,11 @@ export class TransitMap {
   }
 
   // ---------- camera moves ----------
-  private flight: { to: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }; until: number } | null = null;
-  private go(o: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }) {
+  private flight: { to: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }; until: number; line?: [number, number][] } | null = null;
+  private go(o: { center: [number, number]; zoom: number; pitch?: number; bearing?: number }, line?: [number, number][]) {
     const to = { ...o, padding: this.opt.padding };
+    this.flight = { to: o, until: performance.now() + 1600, line };
     if (this.opt.calm) return void this.map.jumpTo(to);
-    this.flight = { to: o, until: performance.now() + 1600 };
     this.map.flyTo({ ...to, duration: 1600, essential: false, curve: 1.3 });
   }
   toStation(id: string) {
@@ -324,7 +324,7 @@ export class TransitMap {
     // The camera already allows for the panel, so only the margin is asked for here, with more on the right for the buttons.
     this.map.setPadding(p);
     const cam = this.map.cameraForBounds([[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]], { padding: { top: side, bottom: side + 24, left: side, right: side + (innerWidth < 720 ? 50 : 30) }, bearing, pitch, maxZoom: 16.6 });
-    if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }); }
+    if (cam?.center && cam.zoom !== undefined) { const c = LngLat.convert(cam.center); this.go({ center: [c.lng, c.lat], zoom: cam.zoom, pitch, bearing }, line); }
   }
   zoomBy(d: number) {
     if (this.followId) this.follow.zoom = Math.max(13, Math.min(NEAREST, this.follow.zoom + d));
@@ -339,8 +339,8 @@ export class TransitMap {
   setPadding(p: Padding) {
     const was = this.opt.padding; this.opt.padding = p;
     if (was.left === p.left && was.right === p.right && was.top === p.top && was.bottom === p.bottom) return;
-    // A panel opening mid-flight must not cancel the flight: aim again, allowing for the panel.
-    if (this.flight && performance.now() < this.flight.until && !this.followId) return this.go(this.flight.to);
+    // A panel opening mid-flight must not cancel the flight: aim again, allowing for the panel. A whole trip is also measured again, so it fills the new space.
+    if (this.flight && performance.now() < this.flight.until && !this.followId) return this.flight.line ? this.toWalk(this.flight.line) : this.go(this.flight.to);
     if (this.opt.calm || this.followId) this.map.setPadding(p); else this.map.easeTo({ padding: p, duration: 350 });
   }
   setFlat(flat: boolean, move = true) {
