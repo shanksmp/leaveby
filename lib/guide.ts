@@ -38,6 +38,11 @@ export function pointAt(line: XY[], s: number): XY {
 }
 export const LOST = 60, ELSEWHERE = 400; // metres from the blue line: off the route; or not on this walk at all, as when planning from home for later
 
+/** The walk to keep showing on the way. Your place is looked up again and again, but the line under your feet only changes once you've left it. */
+export function keepWalk(kept: Walk | null, fresh: Walk | null, at: Spot | null): Walk | null {
+  return kept && (!fresh || !at || along(kept.line, at).off <= LOST) ? kept : fresh;
+}
+
 /** What to do next on a walk, and in how many metres. Null once the last turn is behind you. */
 export function nextTurn(w: Walk, left: number): { text: string; turn: number | null; metres: number } | null {
   let end = w.steps.reduce((sum, x) => sum + x.metres, 0); // from this step's start to the door

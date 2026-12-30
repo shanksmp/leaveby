@@ -94,21 +94,44 @@ export const middle = (t: Placed) => { const half = trainLength(t.pattern) / 2; 
 /**
  * Pairs of trains one behind the other on the same track, with the free metres between them (negative: overlapping).
  * Several lines share tracks and every position is an estimate, so without this trains could run through each other.
+ * Whole trains are compared, not their middles: where lines split, a train's tail is still in the way after its middle has gone.
  */
 export function queues<T extends Placed>(trains: T[]): { behind: T; ahead: T; room: number }[] {
-  const found: { behind: T; ahead: T; room: number }[] = [];
-  const at = trains.map((t) => { const p = t.pattern, s = middle(t), i = Math.min(p.n - 2, Math.floor(s / p.step)), u = s / p.step - i;
-    return { s, i, x: p.x[i] + (p.x[i + 1] - p.x[i]) * u, y: p.y[i] + (p.y[i + 1] - p.y[i]) * u }; });
+  const found: { behind: T; ahead: T; room: number }[] = [], at = trains.map((t) => outline(t));
   for (let i = 0; i < trains.length; i++) for (let j = i + 1; j < trains.length; j++) {
-    const a = at[i], b = at[j], p = trains[i].pattern, q = trains[j].pattern;
-    if (Math.abs(a.x - b.x) > 260 || Math.abs(a.y - b.y) > 260 || p.under[a.i] !== q.under[b.i]) continue;
-    const on = projectOnTrack(p, b.x, b.y, Math.max(0, a.s - 260), Math.min(p.len, a.s + 260));
-    if (on.off > 6) continue;
-    const k = Math.min(p.n - 2, Math.floor(on.s / p.step));
-    if ((p.x[k + 1] - p.x[k]) * (q.x[b.i + 1] - q.x[b.i]) + (p.y[k + 1] - p.y[k]) * (q.y[b.i + 1] - q.y[b.i]) <= 0) continue; // coming the other way
-    if ((p.line === "Red") !== (q.line === "Red") && p.wide[k] > 0.5) continue; // four tracks: Red has its own pair
-    const gap = on.s - a.s, room = Math.abs(gap) - (trainLength(p) + trainLength(q)) / 2 - SPACE;
-    found.push(gap >= 0 ? { behind: trains[i], ahead: trains[j], room } : { behind: trains[j], ahead: trains[i], room });
+    const a = at[i], b = at[j];
+    if (Math.abs(a.x - b.x) > 260 || Math.abs(a.y - b.y) > 260) continue;
+    const ab = onTrackOf(a, b), ba = onTrackOf(b, a);
+    if (!ab && !ba) continue;
+    // Seen from both tracks, so the answer doesn't depend on which train is asked first.
+    const lead = (ab ? ab.nose - a.nose : 0) - (ba ? ba.nose - b.nose : 0), bAhead = lead > 0, on = bAhead ? ab : ba;
+    if (!on) continue; // the one in front has left this track altogether
+    const [behind, ahead, me] = bAhead ? [trains[i], trains[j], a] : [trains[j], trains[i], b];
+    found.push({ behind, ahead, room: on.tail - me.nose - SPACE });
   }
   return found;
+}
+type Point = { x: number; y: number; dx: number; dy: number; under: number; /** Metres from here to its nose. */ left: number };
+type Outline = { p: Pattern; s: number; nose: number; x: number; y: number; points: Point[] };
+/** A train as a row of points along its track, tail first. */
+function outline(t: Placed): Outline {
+  const p = t.pattern, s = middle(t), long = trainLength(p), points: Point[] = [], n = Math.ceil(long / CAR);
+  for (let k = 0; k <= n; k++) {
+    const d = Math.max(0, Math.min(p.len, s - long / 2 + (long * k) / n)), i = Math.min(p.n - 2, Math.floor(d / p.step)), u = d / p.step - i, dx = p.x[i + 1] - p.x[i], dy = p.y[i + 1] - p.y[i];
+    points.push({ x: p.x[i] + dx * u, y: p.y[i] + dy * u, dx, dy, under: p.under[i], left: long * (1 - k / n) });
+  }
+  const mid = points[n >> 1]; return { p, s, nose: s + long / 2, x: mid.x, y: mid.y, points };
+}
+/** The part of train `b` that is on the track of train `a`, in metres along that track: where its tail end is, and where its nose is or would be. */
+function onTrackOf(a: Outline, b: Outline): { tail: number; nose: number } | null {
+  const p = a.p; let tail = Infinity, nose = 0;
+  for (const c of b.points) {
+    const on = projectOnTrack(p, c.x, c.y, Math.max(0, a.s - 260), Math.min(p.len, a.s + 260));
+    if (on.off > 6) continue;
+    const k = Math.min(p.n - 2, Math.floor(on.s / p.step));
+    if (p.under[k] !== c.under || (p.x[k + 1] - p.x[k]) * c.dx + (p.y[k + 1] - p.y[k]) * c.dy <= 0) continue; // one below the other, or coming the other way
+    if ((p.line === "Red") !== (b.p.line === "Red") && p.wide[k] > 0.5) continue; // four tracks: Red has its own pair
+    tail = Math.min(tail, on.s); nose = on.s + c.left;
+  }
+  return tail < Infinity ? { tail, nose } : null;
 }

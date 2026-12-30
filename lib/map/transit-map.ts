@@ -318,6 +318,7 @@ export class TransitMap {
       return;
     }
     const key = g.kind === "walk" ? "walk" : g.kind === "wait" ? `${g.pattern.index} ${g.s}` : g.train;
+    if (was?.kind === "walk" && g.kind === "walk") { const a = was.line, b = g.line; if (a.length !== b.length || a[0]?.join() !== b[0]?.join() || a.at(-1)?.join() !== b.at(-1)?.join()) v.s = -1; } // a new way there: find your place on it afresh
     if (was && key === v.key) return;
     if (!was) { if (this.followId) this.ride(null);  m.setMaxPitch(85); m.setMaxZoom(23); for (const h of this.handlers()) h.disable(); }
     m.stop(); this.flight = null;

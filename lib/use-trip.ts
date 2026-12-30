@@ -1,6 +1,7 @@
 // The trip you're planning or on, worked out the same way for the website and the phone app.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dodged, toAvoid, tripAlerts } from "./alerts";
+import { keepWalk } from "./guide";
 import { blind, Lost, missed, NOTHING, received, usable, type Feed } from "./fresh";
 import { boardAt, calledAt, leaveAt, pathOf, routeKey, saveTrip, steps, usedAt, type Trip } from "./journey";
 import { LINES } from "./lines";
@@ -101,11 +102,15 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
     : around1 && !around1.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${placeAt(net!, to!).name}.` } : plan?.result ?? null;
   const routes = plan?.routes ?? [], usual = plan?.usual ?? [];
   const before = plan && routes !== usual && net && now ? answer(net, usual, arrivals.at(plan.start.station).data?.arrivals ?? [], plan.start.walk, now, undefined, due) : null;
+  const underway = useRef<{ going: Going | null; to: string | null; walk: Walk | null }>({ going: null, to: null, walk: null });
   const around = net && avoid && result?.kind === "go" && before?.kind === "go" ? dodged(net, before.option.route, result.option.route, alerts, avoid) : [];
   // With no train to catch, the best route still says which lines to look up.
   const ridden = trip ? trip.route : result?.kind === "go" ? result.option.route : routes[0];
   const mineAlerts = net && ridden && !beside ? tripAlerts(net, ridden, alerts) : { trouble: [], elevators: [] };
-  const goal = beside ? to : from, route = origin && goal ? walked?.ways[goal] ?? null : null, lastWalk = exit && !beside ? walked?.last[exit.station] ?? null : null;
+  const goal = beside ? to : from, fresh = origin && goal ? walked?.ways[goal] ?? null : null, sameWalk = trip && underway.current.going === going && underway.current.to === goal;
+  const route = trip ? keepWalk(sameWalk ? underway.current.walk : null, fresh, origin) : fresh;
+  underway.current = { going, to: trip ? goal : null, walk: trip ? route : null };
+  const lastWalk = exit && !beside ? walked?.last[exit.station] ?? null : null;
   const parts = net ? [...(route && goal ? [{ from: null, to: placeAt(net, goal).name, walk: route }] : []), ...(lastWalk && exit && to ? [{ from: placeAt(net, exit.station).name, to: placeAt(net, to).name, walk: lastWalk }] : [])] : [];
   // The answer is only as fresh as the oldest list it was built from.
   const lists = plan ? [plan.start.station, ...(result?.kind === "go" ? hubKey.split(",").filter(Boolean) : [])].map(arrivals.at).filter((f, i) => !i || f.data) : [];

@@ -122,6 +122,8 @@ function Main({ calm }: { calm: boolean }) {
   };
   const whole = useRef(() => {}); whole.current = () => { if (drawn) show([...drawn.path.flatMap((p) => pieces(p, 8).flatMap((x) => x.points)), ...feet.flat()]); };
   useEffect(() => { if ((trip || goal) && ready && !guided && !rideId && latest.current.view.kind === "none") look.current(); }, [trip, goal, going, ready, guided, rideId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const travelled = useRef(false); // a trip that's over leaves the map close up on some bit of track: go back to the whole Loop
+  useEffect(() => { if (trip) travelled.current = true; else if (travelled.current && !guided && !rideId) { travelled.current = false; if (!going && ready) order({ do: "home", id: null }); } }, [trip, going, guided, rideId, ready, order]);
   useEffect(() => { if (view.kind === "walk") look.current(); if (view.kind === "map") { whole.current(); return () => look.current(); } }, [view.kind, ready]);
   useEffect(() => { if (ready && stationId) order({ do: "station", id: stationId }); }, [ready, stationId, order]);
 

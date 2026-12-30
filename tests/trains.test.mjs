@@ -4,7 +4,7 @@ import "./hooks.mjs";
 const { network } = await import("../lib/server/network.ts");
 const { sampleSource } = await import("../lib/server/sample.ts");
 const { ctaSource } = await import("../lib/server/cta.ts");
-const { placeReport, courseAt, queues } = await import("../lib/motion.ts");
+const { placeReport, courseAt, queues, trainLength } = await import("../lib/motion.ts");
 const { projectOnTrack } = await import("../lib/network.ts");
 const { findRoutes, answer, changes } = await import("../lib/plan.ts");
 const { fromChicago, parseCta, chicago } = await import("../lib/chicago.ts");
@@ -644,4 +644,32 @@ test("where a walk doubles back, you stay on the side you're walking", () => {
   assert.ok(guide.along(line, here).s > 100); // a shaky location is nearer the way back
   const kept = guide.along(line, here, 55); assert.ok(Math.abs(kept.s - 60) < 1); assert.ok(Math.abs(kept.off - 5) < 1e-9);
   assert.ok(guide.along(line, { x: 60, y: 8 }, 145).s > 100);
+});
+test("the walk on screen stays put while you're on it, and changes once you leave it", () => {
+  const walk = (line) => ({ line, metres: 0, minutes: 1, steps: [] }), kept = walk([[0, 0], [0, 300]]), fresh = walk([[0, 120], [0, 300]]);
+  assert.equal(guide.keepWalk(null, fresh, { x: 0, y: 120 }), fresh);
+  assert.equal(guide.keepWalk(kept, fresh, { x: 9, y: 120 }), kept);
+  assert.equal(guide.keepWalk(kept, null, null), kept); // the way is being looked up again
+  assert.equal(guide.keepWalk(kept, fresh, { x: 150, y: 120 }), fresh);
+});
+test("two trains that touch are always noticed, also where lines join and split", (t) => {
+  const on = (p, s) => { const i = Math.max(0, Math.min(p.n - 2, Math.floor(s / p.step))), u = s / p.step - i, dx = p.x[i + 1] - p.x[i], dy = p.y[i + 1] - p.y[i], l = Math.hypot(dx, dy) || 1, lane = p.line === "Red" ? 2.3 : 2.3 + 4.3 * p.wide[i]; // each on its own side, as the map draws them
+    return { x: p.x[i] + dx * u + (dy / l) * lane, y: p.y[i] + dy * u - (dx / l) * lane, cx: p.x[i], cy: p.y[i], dx: dx / l, dy: dy / l, under: p.under[i] }; };
+  const body = (tr) => { const L = trainLength(tr.pattern), out = []; for (let d = -L / 2; d <= L / 2 + 0.1; d += L / 16) out.push(on(tr.pattern, tr.s + d)); return out; };
+  let checked = 0, joins = 0; const missed = new Map();
+  for (const p of net.patterns) for (const q of net.patterns) {
+    if (p.index >= q.index || p.line === q.line) continue;
+    if ([p, q].some((r) => r.line === "Red") && [p, q].some((r) => r.dest === "Kimball")) continue; // north of Belmont, Brown goes over Red on a flyover
+    for (let s = 200; s < p.len - 200; s += 60) {
+      const a = on(p, s), o = projectOnTrack(q, a.cx, a.cy, 0, q.len); if (o.off > 40) continue;
+      for (const shift of [-110, -80, -50, -20, 20, 50, 80, 110]) {
+        const A = { pattern: p, s }, B = { pattern: q, s: Math.max(120, Math.min(q.len - 120, o.s + shift)) }, x = body(A), y = body(B);
+        if (!x.some((c) => y.some((d) => c.under === d.under && Math.hypot(c.x - d.x, c.y - d.y) < 2 && c.dx * d.dx + c.dy * d.dy > 0.5))) continue;
+        checked++; if (o.off > 6) joins++;
+        const [r] = queues([A, B]), [r2] = queues([B, A]); if (!r || r.room >= 0 || r2?.ahead !== r.ahead) missed.set(`${p.line} ${q.line}`, (missed.get(`${p.line} ${q.line}`) ?? 0) + 1);
+      }
+    }
+  }
+  t.diagnostic(`${checked} touching pairs, ${joins} of them at a join or split`);
+  assert.ok(checked > 1000 && joins > 20); assert.deepEqual([...missed], []);
 });

@@ -388,7 +388,7 @@ export class RailLayer implements CustomLayerInterface {
     let n = 0;
     for (const t of this.trains) {
       const full = LINES[t.line].cars, total = Math.max(full * CAR, 5 * CAR * length);
-      const cars = Math.max(2, Math.min(full, Math.round(total / (CAR * Math.max(1, wide * 0.55))))), pitch = total / cars, c = !this.mine || this.mine(t) || t.selected ? rgbOf[t.line] : AWAY, seen = c === AWAY ? 0.45 : 1;
+      const cars = Math.max(2, Math.min(full, Math.round(total / (CAR * Math.max(1, wide * 0.55))))), pitch = total / cars, c = this.vivid || !this.mine || this.mine(t) || t.selected ? rgbOf[t.line] : AWAY, seen = c === AWAY ? 0.45 : 1;
       const mid = Math.max(total / 2, Math.min(t.pattern.len - total / 2, middle(t))); // whole train stays on the line at the ends
       for (let k = 0; k < cars && n < MAX_CARS; k++) {
         const s = mid + total / 2 - (k + 0.5) * pitch, half = pitch * 0.34;
