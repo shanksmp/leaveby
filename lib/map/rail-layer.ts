@@ -3,7 +3,7 @@
 // the per-frame cost is uploading about 40 KB of train positions.
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapView } from "maplibre-gl";
 import type { CityLight } from "./city-layer";
-import { program } from "./gl";
+import { type Program, program } from "./gl";
 import { LIGHT } from "./light";
 import { carMesh } from "./car-mesh";
 import { METRE, ORIGIN_MERC } from "../geo";
@@ -185,6 +185,12 @@ void main(){
   o=vec4(c*light*a,a);
 }`;
 
+const HALO_VS = `#version 300 es
+precision highp float; layout(location=0) in vec2 a_pos; uniform mat4 u_m; uniform vec3 u_at; out vec2 v_p;
+void main(){ v_p=a_pos*1.05; gl_Position=u_m*vec4(u_at.xy+v_p*u_at.z,0.,1.); }`;
+const HALO_FS = `#version 300 es
+precision highp float; in vec2 v_p; out vec4 o;
+void main(){ float d=length(v_p), w=fwidth(d), a=.16*(1.-smoothstep(1.-w,1.+w,d))+.5*(1.-smoothstep(w,w*2.,abs(d-1.))); o=vec4(vec3(.04,.44,.64)*a,a); }`;
 const DOT_VS = `#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec2 a_q; layout(location=1) in vec3 i_pos; layout(location=2) in vec4 i_dot;
@@ -239,6 +245,8 @@ export class RailLayer implements CustomLayerInterface {
     if (this.gl && !this.broken && !this.gl.isContextLost()) { this.sendDots(); this.map.triggerRepaint(); }
   }
 
+  /** How sure the phone is of where you are: you're somewhere inside this circle. Metres. */
+  halo: { x: number; y: number; r: number } | null = null; private ring!: Program; private ringVao!: WebGLVertexArrayObject;
   /** On the platform or aboard: every line in its own colour, as you'd see it. */
   vivid = false;
   private trip: Path[] | null = null; private mine: ReturnType<typeof onPath> | null = null;
@@ -283,7 +291,8 @@ export class RailLayer implements CustomLayerInterface {
     try { this.build(gl); } catch (e) { this.fail(e); }
   }
   private build(gl: WebGL2RenderingContext) {
-    this.ribbon = program(gl, RIBBON_VS, RIBBON_FS); this.box = program(gl, BOX_VS, BOX_FS); this.dot = program(gl, DOT_VS, DOT_FS);
+    this.ribbon = program(gl, RIBBON_VS, RIBBON_FS); this.box = program(gl, BOX_VS, BOX_FS); this.dot = program(gl, DOT_VS, DOT_FS); this.ring = program(gl, HALO_VS, HALO_FS);
+    this.ringVao = gl.createVertexArray()!; gl.bindVertexArray(this.ringVao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
     const attr = (i: number, size: number, stride: number, at: number, per = 0) => {
       gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, stride * 4, at * 4); gl.vertexAttribDivisor(i, per);
     };
@@ -480,6 +489,7 @@ export class RailLayer implements CustomLayerInterface {
     if (zoom > 14.4 && !this.flat) { useBox(1); gl.bindVertexArray(this.fixVao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, this.fixCount); }
     if (!this.vivid) { gl.depthMask(false); drawDots(1); gl.depthMask(true); }
     useBox(1); drawCars();
+    if (this.halo) { gl.disable(gl.DEPTH_TEST); gl.useProgram(this.ring.p); gl.bindVertexArray(this.ringVao); gl.uniformMatrix4fv(this.ring.u.u_m, false, this.mf); gl.uniform3f(this.ring.u.u_at, this.halo.x, this.halo.y, this.halo.r); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.DEPTH_TEST); }
     gl.bindVertexArray(null);
   }
 

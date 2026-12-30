@@ -1,5 +1,6 @@
 // The shared code was written for a browser. This gives it the few browser things it uses.
 import "expo-sqlite/localStorage/install";
+import { NativeModules } from "react-native";
 
 export const SITE = "https://leaveby-lac.vercel.app"; // our server: it holds the CTA key, the app never does
 
@@ -19,9 +20,11 @@ const PACKED: Record<string, () => unknown> = {
   "/places.json": () => require("../../public/places.json"),
   "/addresses.json": () => require("../../public/addresses.json"),
 };
+/** While testing, walking maps come from the Mac the app is loaded from, so changes to them can be tried before they go live. */
+const MAC = __DEV__ ? new URL(NativeModules.SourceCode.getConstants().scriptURL).origin : SITE;
 const web = globalThis.fetch;
 globalThis.fetch = ((to: RequestInfo | URL, init?: RequestInit) => {
   if (typeof to !== "string" || !to.startsWith("/")) return web(to, init);
   const packed = PACKED[to];
-  return packed ? Promise.resolve({ ok: true, status: 200, json: async () => packed() } as Response) : web(SITE + to, init);
+  return packed ? Promise.resolve({ ok: true, status: 200, json: async () => packed() } as Response) : web((__DEV__ && to.startsWith("/walk/") ? MAC : SITE) + to, init);
 }) as typeof fetch;

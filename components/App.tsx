@@ -132,7 +132,7 @@ export default function App() {
   const alerts = useMemo(() => notices.data?.alerts ?? [], [notices]), troubles = alerts.filter((a) => a.kind === "trouble").length;
 
   // ---------- the trip ----------
-  const { going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, switchPlan, flip } = useTrip(HOST, { net, now, alerts, onLost: () => setView({ kind: "plan" }), onGo: () => setView({ kind: "none" }) });
+  const { kerbs, going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, switchPlan, flip } = useTrip(HOST, { net, now, alerts, onLost: () => setView({ kind: "plan" }), onGo: () => setView({ kind: "none" }) });
   latest.current = { snap, view, from, going, open };
   const show = (points: [number, number][]) => { if (noMap) plain.current?.show(points); else map.current?.toWalk(points); };
   const showTrip = () => { if (drawn) show([...drawn.path.flatMap((p) => pieces(p, 8).flatMap((x) => x.points)), ...feet.flat()]); };
@@ -150,7 +150,7 @@ export default function App() {
   const spotShown = near && near !== "looking" && (view.kind === "find" || view.kind === "station") ? near.spot : origin;
   useEffect(() => { map.current?.setHere(spotShown); }, [spotShown, ready]);
   useEffect(() => { map.current?.setGoal(target); }, [target, ready]);
-  useEffect(() => { map.current?.setWalk(feet); }, [feet, ready]);
+  useEffect(() => { map.current?.setWalk(feet); map.current?.setKerbs(kerbs); }, [feet, kerbs, ready]);
   const look = useRef(() => {});
   look.current = () => {
     const line = stage?.kind === "walk" ? (stage.to ? route : lastWalk)?.line : stage?.kind === "ride" && drawn ? pieces(drawn.path[stage.leg], 8).flatMap((p) => p.points) : null;

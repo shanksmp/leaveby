@@ -28,6 +28,7 @@ export function mapStyle(): StyleSpecification {
         attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://openmaptiles.org">OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       },
       walk: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
+      kerb: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
       stations: { type: "geojson", data: { type: "FeatureCollection", features: [] } },
     },
     light: { anchor: "map", position: [1.4, 215, 38], color: "#ffffff", intensity: 0.22 },
@@ -83,6 +84,7 @@ export function mapStyle(): StyleSpecification {
         },
         paint: { "text-color": "#6d7f86", "text-halo-color": PAPER, "text-halo-width": 1.4 },
       },
+      { id: "crossing", type: "fill", source: "kerb", minzoom: 16.5, filter: ["in", ["get", "kind"], ["literal", ["road", "stripe"]]], paint: { "fill-color": ["match", ["get", "kind"], "road", "#aab8bd", "#ffffff"], "fill-antialias": true } },
       {
         id: "walk-edge", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 17, 12, 20, 40] },
@@ -91,6 +93,7 @@ export function mapStyle(): StyleSpecification {
         id: "walk-line", type: "line", source: "walk", layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": "#0b78b6", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3.2, 17, 6.5, 20, 28] },
       },
+      { id: "door", type: "circle", source: "kerb", minzoom: 15.5, filter: ["==", ["get", "kind"], "door"], paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 15.5, 4, 20, 13], "circle-color": "#ffffff", "circle-stroke-color": "#0b6fa4", "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 15.5, 2, 20, 5], "circle-pitch-alignment": "map" } },
       {
         id: "street-names", type: "symbol", source: "city", "source-layer": "transportation_name", minzoom: 13.5,
         filter: ["in", ["get", "class"], ["literal", ["primary", "secondary", "tertiary", "minor", "trunk"]]],
@@ -105,6 +108,11 @@ export function mapStyle(): StyleSpecification {
         filter: ["all", ["has", "name"], ["in", ["get", "class"], ["literal", ["stadium", "museum", "attraction", "zoo", "park", "college", "library", "theatre", "town_hall"]]], ["<=", ["get", "rank"], ["step", ["zoom"], 8, 15.5, 20, 16.5, 60]]],
         layout: { "text-field": ["coalesce", ["get", "name:en"], ["get", "name"]], "text-font": FONT, "text-size": 11, "text-max-width": 8, "symbol-sort-key": ["get", "rank"], "text-padding": 10 },
         paint: { "text-color": "#3f6b4d", "text-halo-color": "rgba(248,250,249,.92)", "text-halo-width": 1.5 },
+      },
+      {
+        id: "door-name", type: "symbol", source: "kerb", minzoom: 16, filter: ["==", ["get", "kind"], "door"],
+        layout: { "text-field": "Station entrance", "text-font": BOLD, "text-size": 14, "text-anchor": "bottom", "text-offset": [0, -1.1], "text-allow-overlap": true, "text-max-width": 20 },
+        paint: { "text-color": "#0b5f8f", "text-halo-color": "#ffffff", "text-halo-width": 2 },
       },
       {
         id: "station-names", type: "symbol", source: "stations", minzoom: 11.6,

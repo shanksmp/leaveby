@@ -7,9 +7,11 @@ import type { Arrival, TrainReport } from "./types";
 import type { Walk } from "./walk";
 
 type XY = [number, number];
+/** Where the phone says you are, give or take `within` metres. */
+export type Fix = Spot & { within?: number };
 /** What the map shows from where you are. `at`: metres east and north of the Loop. */
 export type Guide<P = number> =
-  | { kind: "walk"; line: XY[]; at: Spot | null }
+  | { kind: "walk"; line: XY[]; at: Fix | null }
   /** On the platform, looking the way your train comes from. A pattern and how far along it the station is. */
   | { kind: "wait"; pattern: P; s: number }
   | { kind: "aboard"; train: string };
@@ -41,6 +43,12 @@ export const LOST = 60, ELSEWHERE = 400; // metres from the blue line: off the r
 /** The walk to keep showing on the way. Your place is looked up again and again, but the line under your feet only changes once you've left it. */
 export function keepWalk(kept: Walk | null, fresh: Walk | null, at: Spot | null): Walk | null {
   return kept && (!fresh || !at || along(kept.line, at).off <= LOST) ? kept : fresh;
+}
+
+/** Off the blue line by more than the phone's own doubt about where you are: a wrong turn, unless it's only the last few steps to the door. */
+export function strayed(line: XY[], at: Fix): boolean {
+  const { off, left } = along(line, at);
+  return off > Math.max(30, (at.within ?? 0) * 1.5) && off < ELSEWHERE && left > 40;
 }
 
 /** What to do next on a walk, and in how many metres. Null once the last turn is behind you. */

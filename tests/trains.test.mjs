@@ -673,3 +673,38 @@ test("two trains that touch are always noticed, also where lines join and split"
   t.diagnostic(`${checked} touching pairs, ${joins} of them at a join or split`);
   assert.ok(checked > 1000 && joins > 20); assert.deepEqual([...missed], []);
 });
+test("a wrong turn is told from a shaky signal", () => {
+  const line = [[0, 0], [0, 400]];
+  assert.equal(guide.strayed(line, { x: 20, y: 200, within: 10 }), false);
+  assert.equal(guide.strayed(line, { x: 45, y: 200, within: 10 }), true);
+  assert.equal(guide.strayed(line, { x: 45, y: 200, within: 40 }), false); // the phone itself isn't sure
+  assert.equal(guide.strayed(line, { x: 45, y: 390, within: 10 }), false); // at the door
+  assert.equal(guide.strayed(line, { x: 900, y: 200, within: 10 }), false); // planning from somewhere else
+});
+test("no walk downtown goes down a garage ramp or along a road under Wacker", async (t) => {
+  const { forCars } = await import("../lib/walk.ts");
+  assert.ok(forCars("Grant Park North Garage (Entrance)") && forCars("W Lower Wacker Service Dr") && !forCars("W Wacker Dr") && !forCars("N Garland Ct"));
+  const near = net.stations.filter((s) => Math.hypot(s.x, s.y) < 900), bad = new Map(); let n = 0;
+  for (let x = -700; x <= 900; x += 130) for (let y = -900; y <= 900; y += 130) {
+    const to = near.toSorted((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)).slice(0, 2);
+    for (const w of Object.values(await walks({ x, y }, to, disk))) { n++; for (const s of w.steps) if (forCars(s.text)) bad.set(s.text, `${x},${y}`); }
+  }
+  t.diagnostic(`${n} walks`); assert.ok(n > 300);
+  assert.deepEqual([...bad].filter(([, at]) => at !== "80,530"), []); // down on the riverfront there the lower road is the only way out
+});
+test("walks keep to the sidewalk, and to the street where none is mapped", async (t) => {
+  const { pave, measure } = await import("../lib/sidewalk.ts"), street = [[0, 0], [100, 0], [100, 100]], names = ["A St", "B St"];
+  // A sidewalk 8 m north of A St, a marked crossing over B St, then a sidewalk 8 m east of B St.
+  const side = { f: [], e: [[0, 0, 16, 184, 0], [1, 184, 16, 32, 0], [0, 216, 16, 0, 184]] };
+  const got = pave(street, names, [side], []); assert.equal(got.cross.length, 1);
+  assert.ok(got.line.some((p) => p[0] === 92 && p[1] === 8) || got.line.some((p) => p[0] === 108 && p[1] === 8), JSON.stringify(got.line));
+  assert.equal(pave(street, names, [{ f: [], e: [] }], []), null);
+  // Across the city: about the same length, and the steps add up to the walk.
+  let n = 0, most = 0;
+  for (const [i, s] of net.stations.entries()) for (const far of [300, 800]) {
+    const spot = { x: s.x + Math.cos(i) * far, y: s.y + Math.sin(i) * far }, now = (await walks(spot, [s], disk))[s.id]; if (!now) continue; n++;
+    assert.ok(Math.abs(measure(now.line) - now.metres) < 2 && Math.abs(now.steps.reduce((a, x) => a + x.metres, 0) - now.metres) < 5, s.name); assert.ok(now.steps.every((x) => x.metres >= 0));
+    assert.ok(now.cross, `${s.name} has sidewalks`); most = Math.max(most, now.metres);
+  }
+  t.diagnostic(`${n} walks, longest ${most} m`); assert.ok(n > 270);
+});

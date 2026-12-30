@@ -16,12 +16,12 @@ import { boardAt, loadTrip, pieces } from "@/lib/journey";
 import { lineName } from "@/lib/lines";
 import { decodeNetwork, type RawNetwork } from "@/lib/network";
 import { readAddress } from "@/lib/address";
-import { nextStops, type Guide } from "@/lib/guide";
+import { nextStops, strayed, type Guide } from "@/lib/guide";
 import { closest, doorAt, placeAt, type Spot } from "@/lib/start";
 import { likely, loadGoing, loadPlaces, savePlaces, type Places } from "@/lib/trip";
 import type { AlertList, Snapshot } from "@/lib/types";
 import { useFeeds, useTrip } from "@/lib/use-trip";
-import { getJson, HOST, locate, useFollow, usePoll } from "./host";
+import { getJson, HOST, locate, useFacing, useFollow, usePoll } from "./host";
 import type { MapNews, MapOrder } from "./map-talk";
 import TrainMap, { type MapHandle } from "./TrainMap";
 import About from "./ui/About";
@@ -69,7 +69,7 @@ function Main({ calm }: { calm: boolean }) {
 
   // ---------- the trip ----------
   const t = useTrip(HOST, { net, now, alerts, onLost: () => setView({ kind: "plan" }), onGo: () => setView({ kind: "none" }) });
-  const { going, trip, to, from, exit, plan, result, drawn, feet, route, lastWalk, stage, origin, target, goal, parts } = t;
+  const { going, trip, to, from, exit, plan, result, drawn, feet, kerbs, route, lastWalk, stage, origin, target, goal, parts } = t;
   const latest = useRef({ going, view }); latest.current = { going, view };
   useEffect(() => {
     const g = loadGoing(valid); if (g) return t.open(g, loadTrip(net, Date.now()));
@@ -94,6 +94,12 @@ function Main({ calm }: { calm: boolean }) {
   const scene = view.kind === "safety" ? view.back : view; // the map stays put behind the safety panel
   const [eyes, setEyes] = useState(!calm), [long, setLong] = useState(false), started = !!(trip && going && to && scene.kind === "none"), short = started && !long;
   const fix = useFollow(started && stage?.kind === "walk"), foot = stage?.kind === "walk" ? (stage.to ? route : lastWalk) : null, aboard = stage?.kind === "ride" ? trip?.aboard ?? null : null;
+  // A wrong turn that lasts a few seconds, not one stray reading, gets a new way from where you are.
+  const astray = useRef<{ since: number; asked: number }>({ since: 0, asked: 0 }), { turn } = t;
+  useEffect(() => {
+    const now = Date.now(), a = astray.current; if (!fix || !foot || !strayed(foot.line, fix)) { a.since = 0; return; }
+    a.since ||= now; if (now - a.since > 4000 && now - a.asked > 8000) { a.asked = now; a.since = 0; turn(fix); }
+  }, [fix]); // eslint-disable-line react-hooks/exhaustive-deps
   const guide = useMemo((): Guide | null => {
     if (scene.kind === "train" && scene.front && !flat) return { kind: "aboard", train: scene.id };
     if (!short || !eyes || flat || !stage || !trip) return null;
@@ -109,12 +115,13 @@ function Main({ calm }: { calm: boolean }) {
   useEffect(() => { if (ready && !keys) order({ do: "padding", padding, sheet }); }, [ready, bottom, sheet, keys, safe.top]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready && snap) order({ do: "snapshot", snap }); }, [ready, snap, order]);
   useEffect(() => { if (ready) order({ do: "guide", guide }); }, [ready, guide, order]);
+  useFacing(ready > 0 && guide?.kind === "walk", (degrees) => order({ do: "facing", degrees }));
   useEffect(() => { if (ready) order({ do: "ride", id: rideId }); }, [ready, rideId, order]);
   useEffect(() => { if (ready) order({ do: "mark", trip: marked, selected: stationId }); }, [ready, marked, stationId, order]);
   useEffect(() => { if (ready) order({ do: "trip", path: drawn?.path.map((p) => ({ ...p, pattern: p.pattern.index })) ?? null, calls: drawn?.calls ?? [] }); }, [ready, drawn, order]);
   useEffect(() => { if (ready) order({ do: "here", at: spotShown }); }, [ready, spotShown, order]);
   useEffect(() => { if (ready) order({ do: "goal", at: target }); }, [ready, target, order]);
-  useEffect(() => { if (ready) order({ do: "walk", lines: feet }); }, [ready, feet, order]);
+  useEffect(() => { if (ready) order({ do: "walk", lines: feet, kerbs }); }, [ready, feet, kerbs, order]);
   const look = useRef(() => {});
   look.current = () => {
     const line = stage?.kind === "walk" ? (stage.to ? route : lastWalk)?.line : stage?.kind === "ride" && drawn ? pieces(drawn.path[stage.leg], 8).flatMap((p) => p.points) : null;

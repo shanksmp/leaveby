@@ -10,7 +10,7 @@ import { answer, findRoutes, via, type Answer, type Route } from "./plan";
 import { better, choose, CLOSE, doorAt, placeAt, planKey, starts, walkTo, type Spot, type Start } from "./start";
 import { saveGoing, type Going } from "./trip";
 import type { Alert, StationArrivals } from "./types";
-import { walks, type Walk } from "./walk";
+import { walks, type Kerbs, type Walk } from "./walk";
 
 /** What each app does its own way. Must be the same object on every render. */
 export type Host = {
@@ -102,15 +102,22 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
     : around1 && !around1.length ? { kind: "none", reason: `There's no 'L' station within a half-hour walk of ${placeAt(net!, to!).name}.` } : plan?.result ?? null;
   const routes = plan?.routes ?? [], usual = plan?.usual ?? [];
   const before = plan && routes !== usual && net && now ? answer(net, usual, arrivals.at(plan.start.station).data?.arrivals ?? [], plan.start.walk, now, undefined, due) : null;
+  const [turned, setTurned] = useState<{ since: number; step: number; walk: Walk } | null>(null);
+  /** You've left the way you were shown: finds a new one from where you are now, to the same station or address. */
+  const turn = (at: Spot) => {
+    const end = trip && stage?.kind === "walk" && net && to ? placeAt(net, stage.to ? trip.start : to) : null; if (!trip || !end) return;
+    walks(at, [end]).then((ways) => { const walk = ways[end.id]; if (walk && latest.current.trip === trip) setTurned({ since: trip.since, step: trip.step, walk }); }, (e) => console.warn("[walk]", e));
+  };
   const underway = useRef<{ going: Going | null; to: string | null; walk: Walk | null }>({ going: null, to: null, walk: null });
   const around = net && avoid && result?.kind === "go" && before?.kind === "go" ? dodged(net, before.option.route, result.option.route, alerts, avoid) : [];
   // With no train to catch, the best route still says which lines to look up.
   const ridden = trip ? trip.route : result?.kind === "go" ? result.option.route : routes[0];
   const mineAlerts = net && ridden && !beside ? tripAlerts(net, ridden, alerts) : { trouble: [], elevators: [] };
   const goal = beside ? to : from, fresh = origin && goal ? walked?.ways[goal] ?? null : null, sameWalk = trip && underway.current.going === going && underway.current.to === goal;
-  const route = trip ? keepWalk(sameWalk ? underway.current.walk : null, fresh, origin) : fresh;
+  const again = trip && turned?.since === trip.since && turned.step === trip.step ? turned.walk : null; // the new way after a wrong turn
+  const route = trip ? (stage?.kind === "walk" && stage.to && again) || keepWalk(sameWalk ? underway.current.walk : null, fresh, origin) : fresh;
   underway.current = { going, to: trip ? goal : null, walk: trip ? route : null };
-  const lastWalk = exit && !beside ? walked?.last[exit.station] ?? null : null;
+  const lastWalk = (stage?.kind === "walk" && !stage.to && again) || (exit && !beside ? walked?.last[exit.station] ?? null : null);
   const parts = net ? [...(route && goal ? [{ from: null, to: placeAt(net, goal).name, walk: route }] : []), ...(lastWalk && exit && to ? [{ from: placeAt(net, exit.station).name, to: placeAt(net, to).name, walk: lastWalk }] : [])] : [];
   // The answer is only as fresh as the oldest list it was built from.
   const lists = plan ? [plan.start.station, ...(result?.kind === "go" ? hubKey.split(",").filter(Boolean) : [])].map(arrivals.at).filter((f, i) => !i || f.data) : [];
@@ -121,6 +128,8 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const drawn = useMemo(() => (net && ridden && mapKey ? { route: ridden, path: pathOf(ridden), calls: calledAt(net, ridden), used: usedAt(net, ridden) } : null), [net, mapKey]);
   const feet = useMemo(() => [route, lastWalk].flatMap((w) => (w ? [w.line] : [])), [route, lastWalk]);
+  /** What to draw beside the walks: crossings, and the way into the station. */
+  const kerbs = useMemo((): Kerbs => { const w = [route, lastWalk].filter((x): x is Walk => !!x); return { cross: w.flatMap((x) => x.cross ?? []), doors: [...(route?.door ? [route.line[route.line.length - 1]] : []), ...(lastWalk?.door ? [lastWalk.line[0]] : [])] }; }, [route, lastWalk]);
   const start = () => { if (plan && result?.kind === "go") setTrip({ route: result.option.route, start: plan.start.station, walk: plan.start.walk, end: plan.end?.station ?? null, after: plan.end?.walk ?? null, step: 0, since: Date.now() }); };
   // While you're still walking to the first train, say so if another plan has become clearly better.
   const mine = trip && !setOff && net && now ? answer(net, [trip.route], arrivals.at(trip.start).data?.arrivals ?? [], trip.walk, now, () => [], due) : null;
@@ -131,5 +140,5 @@ export function useTrip(host: Host, { net, now, alerts, onLost, onGo }: { net: N
   const flip = () => { const back = here ? from : from1; if (back && to) go({ to: back, from: to }); };
   /** Opens a trip kept from before, or the likely one, with a position if we already have it. */
   const open = useCallback((g: Going | null, t: Trip | null, at?: Spot | null) => { setGoing(g); if (t) setTrip1(t); if (at) { seen.current = Date.now(); setSpot(at); } }, []);
-  return { going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, plans, settled, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, /** Once aboard: the station where you get off. */ offNow, switchPlan, flip, hubKey };
+  return { kerbs, turn, going, spot, lost, trip, setTrip, go, open, to, here, origin, target, options, waiting, arrivals, plan, plans, settled, from, exit, other, beside, result, around, mineAlerts, goal, route, lastWalk, parts, old, asOf, lostTimes, lists, drawn, feet, start, sooner, stage, boardNow, /** Once aboard: the station where you get off. */ offNow, switchPlan, flip, hubKey };
 }

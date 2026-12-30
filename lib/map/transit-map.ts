@@ -11,6 +11,7 @@ import { along, ELSEWHERE, type Guide, LOST, pointAt } from "../guide";
 import { onPath, type Path, pieces } from "../journey";
 import { FADED, stretches, trainSpot } from "./plain";
 import { mapStyle, extrusion } from "./style";
+import type { Kerbs } from "../walk";
 
 type Moving = DrawnTrain & { id: string; report: TrainReport; course: Course; v: number; goal: number; seen: number };
 export type MapEvents = {
@@ -65,7 +66,7 @@ export class TransitMap {
       const fx = this.light.layers();
       map.addLayer(fx.water, "street-small"); map.addLayer(fx.buildings, "area-names");
       map.addLayer(this.rails, "area-names");
-      this.setWalk(this.way);
+      this.setWalk(this.way); this.setKerbs(this.kerbs);
       if (this.opt.flat) map.setLayoutProperty("buildings", "visibility", "none");
       (map.getSource("stations") as GeoJSONSource).setData({
         type: "FeatureCollection",
@@ -302,8 +303,10 @@ export class TransitMap {
   }
 
   // ---------- through your own eyes ----------
-  private guide: Guide<Pattern> | null = null; private view = { key: "", aside: 0, tilt: 0, touched: 0, from: { x: 0, y: 0, z: 0, pitch: 0, bearing: 0, fov: LENS }, blend: 0, bearing: 0, x: 0, y: 0, h: 0, s: 0 };
-  private puck: Marker | null = null;
+  private guide: Guide<Pattern> | null = null; private view = { key: "", aside: 0, tilt: 0, touched: 0, from: { x: 0, y: 0, z: 0, pitch: 0, bearing: 0, fov: LENS }, blend: 0, bearing: 0, x: 0, y: 0, h: 0, s: 0, within: 0 };
+  private puck: Marker | null = null; private facing: number | null = null; private turned = 0;
+  /** Which way the phone faces, in degrees from north. Null: not known, so the arrow points along the way. */
+  setFacing(degrees: number | null) { this.facing = degrees; }
   /** Shows the trip from where you are: walking, on the platform, or at the front of your train. Null goes back to the map from above. */
   setGuide(g: Guide<Pattern> | null) {
     const was = this.guide, m = this.map, v = this.view; if (this.opt.flat) g = null;
@@ -311,7 +314,7 @@ export class TransitMap {
     this.guide = g; this.light.eyes = !!g; this.rails.vivid = !!g && g.kind !== "walk";
     if (this.styled && this.map.getLayer("street-names")) { this.map.setLayoutProperty("street-names", "visibility", g && g.kind !== "walk" ? "none" : "visible"); this.map.setLayoutProperty("street-names", "text-pitch-alignment", g ? "viewport" : "auto"); } // names lie on the street, not on the platform
     for (const el of [this.me, this.flag]) if (el) el.getElement().style.visibility = g ? "hidden" : "";
-    this.plainCity(); if (g?.kind !== "walk") { this.puck?.remove(); this.puck = null; }
+    this.plainCity(); if (g?.kind !== "walk") { this.puck?.remove(); this.puck = null; this.rails.halo = null; v.within = 0; }
     if (!g) {
       this.light.low = false; m.setVerticalFieldOfView(LENS); m.setMaxZoom(NEAREST); m.setMaxPitch(72); if (!this.followId) m.setBearing(LOOP.bearing); // not the way you happened to be facing
       for (const h of this.handlers()) h.enable();
@@ -372,7 +375,11 @@ export class TransitMap {
       const zoom = Math.log2((40075016.686 * Math.cos((41.88 * Math.PI) / 180) * px) / (512 * away)), hop = Math.min(5, Math.max(0, Math.log2(Math.hypot(x - f.x, y - f.y) / 250))) * Math.sin(Math.PI * b); // rise over the city on a long way
       this.map.setVerticalFieldOfView(fov);
       this.map.jumpTo({ center: toLngLat(f.x + (x - f.x) * b, f.y + (y - f.y) * b), zoom: f.z + (zoom - f.z) * b - (v.blend < 1 ? hop : 0), pitch: f.pitch + (pitch - f.pitch) * b, bearing });
-      if (g.kind === "walk") this.pointer(g.at && Math.hypot(g.at.x - v.x, g.at.y - v.y) < ELSEWHERE ? v.bearing : null);
+      if (g.kind === "walk") {
+        const off = g.at ? Math.hypot(g.at.x - v.x, g.at.y - v.y) : Infinity, known = off < ELSEWHERE; v.within += ((known ? Math.max(g.at!.within ?? 0, off) : 0) - v.within) * Math.min(1, dt * 2);
+        this.turned = this.opt.calm || !this.puck ? this.facing ?? v.bearing : this.turned + short((this.facing ?? v.bearing) - this.turned) * Math.min(1, dt * 9);
+        this.pointer(known ? this.turned : null); this.rails.halo = known && v.within > 4 ? { x: v.x, y: v.y, r: v.within } : null;
+      }
       const flag = this.flag; if (flag) { const [gx, gy] = toModel(flag.getLngLat().lng, flag.getLngLat().lat); flag.getElement().style.visibility = (gx - v.x) * Math.sin(turn) + (gy - v.y) * Math.cos(turn) > 5 - back ? "" : "hidden"; } // never a pin for something behind you
     };
     requestAnimationFrame(step);
@@ -422,6 +429,19 @@ export class TransitMap {
   setWalk(lines: [number, number][][]) {
     this.way = lines; if (!this.styled) return;
     (this.map.getSource("walk") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: lines.map((line) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line.map(([x, y]) => toLngLat(x, y)) } })) });
+  }
+  private kerbs: Kerbs = { cross: [], doors: [] };
+  /** Crosswalks and station entrances beside the walks. */
+  setKerbs(k: Kerbs) {
+    this.kerbs = k; if (!this.styled) return;
+    const quad = (kind: string, m: [number, number], u: [number, number], along: number, wide: number) => { const at = (i: number, j: number) => toLngLat(m[0] + u[0] * along * i - u[1] * wide * j, m[1] + u[1] * along * i + u[0] * wide * j), p = at(-1, -1); return { type: "Feature" as const, properties: { kind }, geometry: { type: "Polygon" as const, coordinates: [[p, at(1, -1), at(1, 1), at(-1, 1), p]] } }; };
+    const roads: ReturnType<typeof quad>[] = [], stripes: ReturnType<typeof quad>[] = [];
+    for (const [a, b] of k.cross) {
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 3 || L > 60) continue;
+      const u: [number, number] = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], n = Math.max(2, Math.floor(L / 1.2)); roads.push(quad("road", [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u, L / 2, 3));
+      for (let i = 0; i < n; i++) { const s = ((i + 0.5) * L) / n; stripes.push(quad("stripe", [a[0] + u[0] * s, a[1] + u[1] * s], u, 0.3, 2.7)); }
+    }
+    (this.map.getSource("kerb") as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features: [...roads, ...stripes, ...k.doors.map(([x, y]) => ({ type: "Feature" as const, properties: { kind: "door" }, geometry: { type: "Point" as const, coordinates: toLngLat(x, y) } }))] });
   }
   /** Shows the whole of a walk or a ride, from above enough to follow it. */
   toWalk(line: [number, number][]) {
