@@ -312,7 +312,7 @@ export class TransitMap {
     const was = this.guide, m = this.map, v = this.view; if (this.opt.flat) g = null;
     if (!g && !was) return;
     this.guide = g; this.light.eyes = !!g; this.rails.vivid = !!g && g.kind !== "walk";
-    if (this.styled && this.map.getLayer("street-names")) { this.map.setLayoutProperty("street-names", "visibility", g && g.kind !== "walk" ? "none" : "visible"); this.map.setLayoutProperty("street-names", "text-pitch-alignment", g ? "viewport" : "auto"); } // names lie on the street, not on the platform
+    if (this.styled && this.map.getLayer("street-names")) { for (const id of ["street-names", "walk-edge", "walk-line", "crossing", "door", "door-name"]) this.map.setLayoutProperty(id, "visibility", g && g.kind !== "walk" ? "none" : "visible"); /* they'd show through the platform */ this.map.setLayoutProperty("street-names", "text-pitch-alignment", g ? "viewport" : "auto"); } // names lie on the street, not on the platform
     for (const el of [this.me, this.flag]) if (el) el.getElement().style.visibility = g ? "hidden" : "";
     this.plainCity(); if (g?.kind !== "walk") { this.puck?.remove(); this.puck = null; this.rails.halo = null; v.within = 0; }
     if (!g) {
