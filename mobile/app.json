@@ -9,13 +9,45 @@
     "backgroundColor": "#e6eaea",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.leaveby.app",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Leaveby uses your location to find the closest stations and how long the walk takes. It stays on this phone."
+        "NSLocationWhenInUseUsageDescription": "Leaveby uses your location to find the closest stations and guide your walk. Your exact location stays on this phone."
       }
     },
     "plugins": [
       "expo-sqlite",
-      "expo-font"
-    ]
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Leaveby uses your location to find the closest stations and guide your walk. Your exact location stays on this phone.",
+          "locationAlwaysPermission": false,
+          "locationAlwaysAndWhenInUsePermission": false,
+          "isIosBackgroundLocationEnabled": false,
+          "isAndroidBackgroundLocationEnabled": false,
+          "motionUsagePermission": false,
+          "locationFullAccuracyPermission": false
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.leaveby.app",
+      "allowBackup": false,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA"
+      ]
+    }
   }
 }

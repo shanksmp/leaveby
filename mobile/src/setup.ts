@@ -22,9 +22,11 @@ const PACKED: Record<string, () => unknown> = {
 };
 /** While testing, walking maps come from the Mac the app is loaded from, so changes to them can be tried before they go live. */
 const MAC = __DEV__ ? new URL(NativeModules.SourceCode.getConstants().scriptURL).origin : SITE;
+/** And rider reports go to the copy of the server on that Mac, so a test never reaches real riders. */
+const DESK = __DEV__ ? `http://${new URL(MAC).hostname}:3210` : SITE;
 const web = globalThis.fetch;
 globalThis.fetch = ((to: RequestInfo | URL, init?: RequestInit) => {
   if (typeof to !== "string" || !to.startsWith("/")) return web(to, init);
   const packed = PACKED[to];
-  return packed ? Promise.resolve({ ok: true, status: 200, json: async () => packed() } as Response) : web((__DEV__ && to.startsWith("/walk/") ? MAC : SITE) + to, init);
+  return packed ? Promise.resolve({ ok: true, status: 200, json: async () => packed() } as Response) : web((to.startsWith("/api/reports") ? DESK : __DEV__ && to.startsWith("/walk/") ? MAC : SITE) + to, init);
 }) as typeof fetch;

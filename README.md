@@ -62,6 +62,11 @@ Service alerts come from CTA's separate Customer Alerts feed, which needs no key
 everyone. "Running normally" needs both the train times and the alerts to look clear; if the alerts can't be reached, the app says so.
 CTA's severity numbers don't separate delays from station news, so `lib/server/alerts.ts` sorts alerts by wording and start time.
 
+Riders can tell each other what's happening on a train or at a station (phone app only; `lib/reports.ts`, `lib/server/reports.ts`). They pick
+from a fixed list, with no free text, photos or descriptions of people. A report lasts 15 minutes unless someone confirms it, and ends when two
+riders, or the one who sent it, say it's over. Nobody checks reports, and the app says so. A live server needs a shared Redis store
+(`KV_REST_API_URL` and `KV_REST_API_TOKEN`); without one, sharing stays switched off. While testing, reports are kept in memory.
+
 Trips go from where you are, or from a station you pick, to any station (`lib/start.ts`). The browser's location is turned into up to three
 stations worth walking to, and the one that gets you there first wins. The walk is measured along Chicago's street grid at an easy pace; it
 doesn't know about rivers, expressways or station entrances. The position stays in the page: the server only sees which stations were looked up.

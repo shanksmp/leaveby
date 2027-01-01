@@ -7,6 +7,13 @@ import type { MapNews, MapOrder } from "./map-talk";
 const { html } = require("../assets/made/map.json") as { html: string }; // built by scripts/build-map.mjs
 export type MapHandle = { order(o: MapOrder): void };
 
+const CREDITS = /^https:\/\/(www\.)?(openfreemap|openmaptiles|openstreetmap)\.org(\/|$)/;
+/** The page ships inside the app, so it never needs to go anywhere. A tapped map credit opens in the browser; anything else is refused. */
+const mayLoad = (r: { url: string; navigationType: string }) => {
+  if (r.navigationType === "click") { if (CREDITS.test(r.url)) void Linking.openURL(r.url); return false; }
+  return r.url === SITE || r.url === `${SITE}/` || r.url === "about:blank";
+};
+
 /** The website's 3D map. It gets orders and reports taps; everything else on screen is native. */
 export default function TrainMap({ ref, start, onNews }: { ref: Ref<MapHandle>; start: { flat: boolean; calm: boolean; padding: { left: number; right: number; top: number; bottom: number } }; onNews(n: MapNews): void }) {
   const view = useRef<WebView<object>>(null), [first] = useState(start), [round, again] = useState(0);
@@ -20,8 +27,8 @@ export default function TrainMap({ ref, start, onNews }: { ref: Ref<MapHandle>; 
       onMessage={(e) => { try { onNews(JSON.parse(e.nativeEvent.data)); } catch { /* not ours */ } }}
       // iPhones stop a web view that uses too much memory. Start it again rather than show an empty screen.
       onContentProcessDidTerminate={() => again((n) => n + 1)} onRenderProcessGone={() => again((n) => n + 1)}
-      // The credits link opens outside the app; nothing else may leave the page.
-      onShouldStartLoadWithRequest={(r) => { if (r.navigationType !== "click") return true; void Linking.openURL(r.url); return false; }}
+      // Every address goes through mayLoad: a shorter originWhitelist would hand the rest to other apps instead of refusing them.
+      onShouldStartLoadWithRequest={mayLoad} domStorageEnabled={false} thirdPartyCookiesEnabled={false} sharedCookiesEnabled={false} allowFileAccess={false} geolocationEnabled={false} javaScriptCanOpenWindowsAutomatically={false}
       scrollEnabled={false} bounces={false} overScrollMode="never" setSupportMultipleWindows={false} contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
       accessibilityLabel="Map of 'L' trains. Use Find a station for the same information as a list." webviewDebuggingEnabled={__DEV__}
     />
