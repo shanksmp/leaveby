@@ -168,7 +168,7 @@ function Main({ calm }: { calm: boolean }) {
   const openSafety = () => setView((v) => (v.kind === "safety" ? v.back : { kind: "safety", back: v }));
   const place = () => {
     const on = aboard ?? (scene.kind === "train" ? scene.id : null), x = on && !paused ? snap?.trains.find((y) => `${y.line}-${y.run}` === on) : null;
-    if (x) return { train: true, place: on, sure: !!aboard, say: `${aboard ? "" : "If you're on the train you're following: "}CTA ${lineName(x.line)} train toward ${x.dest}, next stop ${net.stations[net.byId.get(x.nextStation) ?? -1]?.name ?? "unknown"}, run ${x.run}` };
+    if (x) return { train: true, place: on, line: x.line, dest: x.dest, sure: !!aboard, say: `${aboard ? "" : "If you're on the train you're following: "}CTA ${lineName(x.line)} train toward ${x.dest}, next stop ${net.stations[net.byId.get(x.nextStation) ?? -1]?.name ?? "unknown"}, run ${x.run}` };
     const id = scene.kind === "station" ? scene.id : trip && stage?.kind === "ride" ? boardAt(net, trip.route.legs[stage.leg]).id : null;
     if (id) return { train: false, place: id, sure: scene.kind !== "station", say: `CTA ${placeAt(net, id).name} station, ${net.stations[net.byId.get(id)!].lines.map(lineName).join(" and ")}` };
     const at = fix ?? t.spot, near1 = at && closest(net, at, 1)[0]; return near1 ? { train: false, place: near1.metres < 400 ? near1.id : null, sure: false, say: `Near CTA ${near1.name} station` } : null;
@@ -207,7 +207,7 @@ function Main({ calm }: { calm: boolean }) {
       {!!note && <View style={[s.note, { top: safe.top + 50 }]} pointerEvents="none" accessibilityLiveRegion="polite"><Text style={s.noteText}>{note}</Text></View>}
 
       <View style={[s.dock, { backgroundColor: view.kind === "map" ? "transparent" : view.kind === "none" || view.kind === "home" ? INK : PAPER, bottom: keys, maxHeight: keys ? height - keys - safe.top - 8 : height * 0.62 }]} onLayout={(e) => { if (!keys) setSheet(e.nativeEvent.layout.height); }}>
-        <ScrollView keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={{ paddingBottom: keys ? 8 : Math.max(0, safe.bottom - 12), gap: 8 }}>
+        <ScrollView key={view.kind} keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={{ paddingBottom: keys ? 8 : Math.max(0, safe.bottom - 12), gap: 8 }}>
           {view.kind === "safety" && <Safety where={place()} riders={riders} onClose={openSafety} />}
           {view.kind === "about" && <About live={live} onAlerts={openAlerts} onClose={close} />}
           {view.kind === "alerts" && <AllReports list={riders.all} now={now} name={placeName} onOpen={(p) => setView(net.byId.has(p) ? { kind: "station", id: p } : { kind: "train", id: p })} />}

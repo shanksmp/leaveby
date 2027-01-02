@@ -1,24 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "./hooks.mjs";
-const { told, standing, shareable, detail, LIFE, DOUBT } = await import("../lib/reports.ts");
+const { told, standing, shareable, detail, carName, LIFE, DOUBT } = await import("../lib/reports.ts");
 const { desk, memory, gate, redis } = await import("../lib/server/reports.ts");
 const { DANGERS } = await import("../lib/safety.ts");
 const A = "a".repeat(24), B = "b".repeat(24), C = "c".repeat(24), D = "d".repeat(24), MIN = 60e3, T0 = 1.8e12;
-const noise = (rider, place = "Red-812", car = "back") => ({ do: "report", kind: "noise", place, car, rider });
+const noise = (rider, place = "Red-812", car = "8/8") => ({ do: "report", kind: "noise", place, car, rider });
 
 test("only the set choices can be shared", () => {
   assert.ok(told(noise(A)));
-  for (const bad of [null, "x", {}, { ...noise(A), kind: "bag" }, { ...noise(A), kind: "he has a red hat" }, { ...noise(A), car: "roof" }, { ...noise(A), car: undefined }, { ...noise(A), rider: "me" }, { ...noise(A), place: "x".repeat(13) }, { do: "vote", id: "r:1", still: true, rider: A }, { do: "vote", id: "a".repeat(32), still: "yes", rider: A }]) assert.equal(told(bad), null);
+  for (const bad of [null, "x", {}, { ...noise(A), kind: "bag" }, { ...noise(A), kind: "he has a red hat" }, { ...noise(A), car: "roof" }, { ...noise(A), car: "5/4" }, { ...noise(A), car: "0/8" }, { ...noise(A), car: "3/7" }, { ...noise(A), car: undefined }, { ...noise(A), rider: "me" }, { ...noise(A), place: "x".repeat(13) }, { do: "vote", id: "r:1", still: true, rider: A }, { do: "vote", id: "a".repeat(32), still: "yes", rider: A }]) assert.equal(told(bad), null);
   assert.deepEqual(Object.keys(told({ ...noise(A), note: "a person in a red hat" })).sort(), ["car", "do", "kind", "place", "rider"]);
+  assert.deepEqual([carName(1, 8), carName(3, 8), carName(4, 4)], ["Front car of 8", "Car 3 of 8 from the front", "Last car of 4"]);
   for (const d of DANGERS) assert.equal(shareable(d.id), d.share);
 });
 
 test("a report is seen by others, confirmed, and ends", async () => {
   const d = desk(memory());
   const [r] = (await d.tell(noise(A), T0)).reports;
-  assert.deepEqual([r.kind, r.place, r.car, r.riders], ["noise", "Red-812", "back", 1]);
-  assert.match(detail(r, T0 + 3 * MIN), /^Back of the train\. Reported by 1 rider 3 min ago\.$/);
+  assert.deepEqual([r.kind, r.place, r.car, r.riders], ["noise", "Red-812", "8/8", 1]);
+  assert.match(detail(r, T0 + 3 * MIN), /^Last car of 8\. Reported by 1 rider 3 min ago\.$/);
   assert.equal((await d.tell(noise(B), T0 + MIN)).reports.length, 1, "the same thing told twice is one report");
   assert.equal((await d.list(T0 + 20e3 + MIN)).reports[0].riders, 2);
   const vote = (rider, still, at) => d.tell({ do: "vote", id: r.id, still, rider }, at);
